@@ -1,0 +1,2298 @@
+<!DOCTYPE html>
+<!-- Pauls 3D (p3d) · SPDX-License-Identifier: MPL-2.0 · https://github.com/paulsweb-tools/threed -->
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pauls 3D</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%234f46c8'/%3E%3Cg fill='none' stroke='%23fff' stroke-width='2' stroke-linejoin='round'%3E%3Cpath d='M16 6l9 5v10l-9 5-9-5V11z'/%3E%3Cpath d='M7 11l9 5 9-5M16 16v10'/%3E%3C/g%3E%3C/svg%3E">
+<meta name="description" content="Konstruieren mit Skript und 3D-Editor, technische Zeichnungen nach ISO. Läuft lokal im Browser.">
+<style>
+:root {
+  --bg: #f4f5f7; --panel: #ffffff; --panel2: #f0f2f5; --line: #d9dde3; --text: #1c2128; --muted: #5d6673; --accent: #2f6fdb; --accent-t: #2f6fdb22;
+  --err: #c93636; --ok: #2e8b57; --warn: #b7791f; --view: #e9ecf0; --view2: #dfe3e9; --edge: #20252c;
+  --c-com: #7a8592; --c-str: #1c7c54; --c-num: #b4500f; --c-kw: #8a3fc2; --c-fn: #1f5fbf; --c-thr: #a3326a; --c-mth: #0e7c86; --c-op: #5d6673;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  --ed: 420px; --insp: 300px;
+}
+html.dark {
+  --bg: #15181d; --panel: #1d2127; --panel2: #23282f; --line: #323842; --text: #e3e7ec; --muted: #98a2ae; --accent: #6aa0ff; --accent-t: #6aa0ff26;
+  --err: #ff6b6b; --ok: #5fcf8f; --warn: #e3b341; --view: #1a1e24; --view2: #22272e; --edge: #0b0d10;
+  --c-com: #7d8794; --c-str: #7fd1a3; --c-num: #f0a35e; --c-kw: #c792ea; --c-fn: #82aaff; --c-thr: #f07fb2; --c-mth: #5cd6d6; --c-op: #a7b0bb;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+body { display: flex; flex-direction: column; overflow: hidden; }
+button, select, input { font: inherit; color: inherit; }
+button { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.on, button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+select, input[type=number], input[type=text] { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; min-width: 0; }
+input[type=number] { width: 80px; }
+.hidden { display: none !important; }
+header { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+header h1 { font-size: 16px; margin: 0 6px 0 0; white-space: nowrap; }
+header .sp { flex: 1; }
+.homelink { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel2); color: var(--text); text-decoration: none; white-space: nowrap; }
+.homelink:hover { border-color: var(--accent); }
+.homelink:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.homelink svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.help a { color: var(--accent); }
+html.embedded .pubonly { display: none !important; }
+#docTitle { color: var(--muted); max-width: 30ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu { position: relative; }
+.menu > .pop { position: absolute; top: calc(100% + 4px); right: 0; z-index: 50; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px #0003; padding: 4px; min-width: 230px; }
+.menu.left > .pop { left: 0; right: auto; }
+.pop button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 6px 10px; }
+.pop button:hover { background: var(--accent-t); }
+.pop hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+.pop .hint { color: var(--muted); font-size: 12px; padding: 2px 10px; }
+main { flex: 1; display: flex; min-height: 0; }
+#edPane { width: var(--ed); display: flex; flex-direction: column; background: var(--panel); border-right: 1px solid var(--line); min-width: 220px; }
+.split { width: 5px; cursor: col-resize; background: transparent; margin: 0 -3px; z-index: 5; }
+.split:hover { background: var(--accent-t); }
+#edHead { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+#edHead .sp { flex: 1; }
+#editor { position: relative; flex: 1; display: flex; min-height: 0; font: 13px/20px var(--mono); }
+#gutter { width: 42px; overflow: hidden; color: var(--muted); text-align: right; padding: 8px 6px 8px 0; user-select: none; background: var(--panel2); border-right: 1px solid var(--line); }
+#gutter div { height: 20px; }
+#gutter div.err { color: #fff; background: var(--err); }
+#gutter div.cur { color: var(--text); }
+#stack { position: relative; flex: 1; min-width: 0; }
+#hl, #code { position: absolute; inset: 0; margin: 0; padding: 8px 10px; font: inherit; white-space: pre; overflow: auto; tab-size: 2; border: 0; letter-spacing: 0; word-spacing: 0; }
+#hl { pointer-events: none; color: var(--text); overflow: hidden; }
+#code { background: transparent; color: transparent; caret-color: var(--text); resize: none; outline: none; }
+#code::selection { background: #2f6fdb40; color: transparent; }
+.c-com { color: var(--c-com); font-style: italic; } .c-str { color: var(--c-str); } .c-num { color: var(--c-num); } .c-kw { color: var(--c-kw); font-weight: 600; }
+.c-fn { color: var(--c-fn); } .c-thr { color: var(--c-thr); font-weight: 600; } .c-mth { color: var(--c-mth); } .c-op { color: var(--c-op); }
+.m-sel { background: var(--accent-t); text-decoration: underline 2px var(--accent); text-underline-offset: 3px; }
+.m-hov { background: var(--accent-t); border-radius: 3px; }
+.m-err { text-decoration: wavy underline var(--err); text-decoration-skip-ink: none; }
+.m-flash { background: #e3b34155; border-radius: 3px; }
+.assist { position: absolute; z-index: 15; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px #0003; font: 12.5px/1.45 system-ui, sans-serif; color: var(--text); max-width: min(440px, 92%); }
+#sig, #tip { padding: 7px 10px; pointer-events: none; }
+#sig code, #tip code { font: 12.5px var(--mono); }
+#sig .act, #tip .act { color: var(--accent); font-weight: 700; }
+.assist .pd { margin-top: 4px; }
+.assist .dd { color: var(--muted); margin-top: 3px; }
+.assist .ex { margin-top: 3px; color: var(--muted); }
+.assist .te { color: var(--err); margin-bottom: 4px; }
+.assist .pts { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 5px; font: 12px var(--mono); color: var(--muted); }
+.assist .pts .act { color: var(--accent); }
+.assist .prev { display: block; margin-top: 6px; }
+.assist .prev .pf { fill: var(--accent-t); stroke: var(--accent); stroke-width: 1.5; }
+.assist .prev .po { stroke: var(--muted); stroke-width: 1; fill: none; }
+.assist .prev .pp { fill: var(--accent); } .assist .prev .pa { fill: var(--c-num); }
+#ac { padding: 3px; min-width: 240px; }
+#ac .ai { display: flex; gap: 10px; padding: 3px 8px; border-radius: 5px; cursor: pointer; align-items: baseline; }
+#ac .ai.on { background: var(--accent); color: #fff; }
+#ac .ai.on .ad { color: #ffffffcc; }
+#ac .al { font: 12.5px var(--mono); white-space: nowrap; }
+#ac .ad { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; }
+#out .fix { margin-left: 8px; font-size: 11px; padding: 0 6px; }
+#out { max-height: 30%; overflow: auto; border-top: 1px solid var(--line); font: 12px/1.5 var(--mono); padding: 4px 8px; color: var(--muted); }
+#out .e { color: var(--err); cursor: pointer; } #out .n { cursor: pointer; } #out .w { color: var(--warn); }
+#center { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
+#tabs { display: flex; gap: 2px; padding: 4px 8px 0; background: var(--panel); border-bottom: 1px solid var(--line); align-items: flex-end; }
+#tabs button { border-radius: 6px 6px 0 0; border-bottom: 0; background: none; }
+#tabs button.active { background: var(--bg); color: var(--text); border-color: var(--line); }
+#tabs .sp { flex: 1; }
+#toolOpts { display: flex; gap: 8px; align-items: center; font-size: 13px; padding-bottom: 4px; }
+#toolOpts label { display: flex; gap: 4px; align-items: center; color: var(--muted); }
+#viewWrap { position: relative; flex: 1; min-height: 0; background: linear-gradient(var(--view), var(--view2)); overflow: hidden; touch-action: none; }
+#gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#ov { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+#ov .gz { pointer-events: auto; cursor: grab; }
+#ov .gz:hover { filter: brightness(1.3); }
+#ov text { font: 12px system-ui, sans-serif; paint-order: stroke; stroke: var(--view); stroke-width: 3px; fill: var(--text); }
+#tools { position: absolute; left: 8px; top: 8px; display: flex; flex-direction: column; gap: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 4px; box-shadow: 0 2px 10px #0002; }
+#tools button { width: 38px; height: 38px; padding: 0; display: grid; place-items: center; border-radius: 8px; border-color: transparent; background: none; }
+#tools button.on { background: var(--accent); color: #fff; }
+#tools svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+#tools hr { border: 0; border-top: 1px solid var(--line); margin: 2px 4px; }
+#viewPad { position: absolute; right: 8px; top: 8px; display: grid; grid-template-columns: repeat(3, 44px); gap: 3px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 4px; font-size: 11px; box-shadow: 0 2px 10px #0002; }
+#viewPad button { padding: 4px 0; font-size: 11px; }
+#hint { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; font-size: 12px; color: var(--muted); pointer-events: none; max-width: 80%; text-align: center; }
+#toast { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 6px 14px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 30; max-width: 80%; }
+#toast.show { opacity: 0.95; }
+#viewWrap.stale #gl { opacity: 0.45; filter: grayscale(1); }
+#viewWrap.stale::after { content: "Skript fehlerhaft – Anzeige zeigt den letzten gültigen Stand"; position: absolute; left: 50%; top: 12px; transform: translateX(-50%); background: var(--err); color: #fff; padding: 4px 12px; border-radius: 8px; font-size: 12px; pointer-events: none; }
+#drawWrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--view2); }
+#drawBar { display: flex; gap: 8px; align-items: center; padding: 6px 8px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; font-size: 13px; }
+#drawBar label { display: flex; gap: 4px; align-items: center; }
+#drawView { flex: 1; overflow: auto; position: relative; cursor: grab; }
+#drawView .paper { transform-origin: 0 0; box-shadow: 0 4px 24px #0004; background: #fff; display: inline-block; margin: 20px; }
+#drawView .paper.busy { opacity: .45; transition: opacity .2s; }
+#drawView svg { display: block; }
+#drawMsg { padding: 8px 12px; color: var(--warn); font-size: 13px; }
+#insp { width: var(--insp); background: var(--panel); border-left: 1px solid var(--line); overflow: auto; font-size: 13px; }
+#insp section { border-bottom: 1px solid var(--line); padding: 8px 10px; }
+#insp h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 6px; display: flex; align-items: center; gap: 6px; }
+#insp h3 .sp { flex: 1; }
+.kv { display: grid; grid-template-columns: 1fr auto; gap: 3px 8px; align-items: center; }
+.kv .k { color: var(--muted); }
+.kv .v { text-align: right; font-variant-numeric: tabular-nums; }
+.fields { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; align-items: center; }
+.fields label { color: var(--muted); }
+.fields input, .fields select { width: 100%; }
+.row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.mt6 { margin-top: 6px; }
+.tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 10px; background: var(--panel2); border: 1px solid var(--line); color: var(--muted); }
+.tag.neg { color: var(--err); border-color: var(--err); }
+.tag.std { color: var(--accent); border-color: var(--accent); }
+.verify { color: var(--warn); font-size: 12px; }
+.param { display: grid; grid-template-columns: 1fr 70px; gap: 2px 8px; align-items: center; margin-bottom: 6px; }
+.param .pl { grid-column: 1 / 3; color: var(--muted); font-size: 12px; display: flex; justify-content: space-between; }
+.param input[type=range] { width: 100%; }
+.param input[type=number] { width: 70px; }
+.muted { color: var(--muted); }
+.ok { color: var(--ok); } .bad { color: var(--err); }
+footer { display: flex; gap: 14px; align-items: center; padding: 3px 10px; background: var(--panel); border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+footer .sp { flex: 1; }
+footer select { font-size: 12px; padding: 0 4px; }
+dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); max-width: min(760px, 94vw); max-height: 86vh; padding: 0; box-shadow: 0 20px 60px #0005; }
+dialog::backdrop { background: #0006; }
+dialog .dh { display: flex; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line); gap: 8px; }
+dialog .dh h2 { margin: 0; font-size: 16px; flex: 1; }
+dialog .db { padding: 12px 14px; overflow: auto; max-height: calc(86vh - 60px); }
+dialog code, .help code { font-family: var(--mono); font-size: 12.5px; background: var(--panel2); padding: 1px 4px; border-radius: 4px; }
+dialog pre { font-family: var(--mono); font-size: 12.5px; background: var(--panel2); padding: 8px; border-radius: 6px; overflow: auto; }
+.doclist button { display: flex; width: 100%; justify-content: space-between; margin-bottom: 4px; text-align: left; }
+.doclist .x { flex: none; padding: 0 8px; }
+.drop { position: fixed; inset: 0; background: #2f6fdb33; border: 3px dashed var(--accent); z-index: 100; display: grid; place-items: center; font-size: 20px; pointer-events: none; }
+.radial { position: fixed; z-index: 60; width: 0; height: 0; }
+.radial button { position: absolute; transform: translate(-50%, -50%); width: 64px; height: 44px; border-radius: 22px; font-size: 11px; padding: 2px; box-shadow: 0 3px 10px #0003; background: var(--panel); line-height: 1.1; }
+.radial button:hover { background: var(--accent); color: #fff; }
+/* viewer / narrow */
+html.viewer #edPane, html.viewer #insp, html.viewer #tools, html.viewer .split, html.viewer .editonly { display: none !important; }
+@media (max-width: 900px) {
+  :root { --ed: 100vw; }
+  html:not(.showcode) #edPane, html:not(.showcode) .split { display: none; }
+  html.showcode #center, html.showcode #insp { display: none; }
+  #insp { position: absolute; right: 0; top: 0; bottom: 0; z-index: 20; box-shadow: -8px 0 24px #0003; }
+  html:not(.showinsp) #insp { display: none; }
+  header h1 { font-size: 15px; }
+  #docTitle { display: none; }
+}
+@media (pointer: coarse) { #tools button { width: 46px; height: 46px; } #viewPad { grid-template-columns: repeat(3, 50px); } }
+@media (min-width: 901px) { .narrowonly { display: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <a class="homelink pubonly" href="https://www.paulsweb.tools/" title="Zurück zur Übersicht aller Werkzeuge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>Pauls Webtools</a>
+  <h1>Pauls 3D</h1>
+  <span id="docTitle"></span>
+  <span class="sp"></span>
+  <button class="narrowonly editonly" id="bCode" title="Skript zeigen/verbergen">Skript</button>
+  <button class="narrowonly editonly" id="bInsp" title="Eigenschaften">Eigenschaften</button>
+  <div class="menu left editonly"><button id="bFile" aria-haspopup="true">Datei ▾</button>
+    <div class="pop hidden" id="mFile">
+      <button data-act="new">Neues Dokument</button>
+      <button data-act="docs">Dokumente im Browser …</button>
+      <button data-act="open">Datei öffnen … (.p3s, .3mf, .glb)</button>
+      <hr>
+      <button data-act="save">Speichern als .p3s (Strg+S)</button>
+      <button data-act="3mf">Speichern als 3MF mit Skript</button>
+      <hr>
+      <div class="hint">Beispiele</div>
+      <button data-act="ex:lagerbock">Lagerbock (Normbohrungen, Passung)</button>
+      <button data-act="ex:verbindung">Schraubverbindung M8 (Normteile)</button>
+      <button data-act="ex:welle">Antriebswelle (Drehteil)</button>
+      <button data-act="ex:halter">Kabelhalter (3D-Druck, Muster)</button>
+      <button data-act="ex:rohr">Rohrbogen mit Flanschen (Querschnitt entlang Pfad)</button>
+      <button data-act="ex:feder">Druckfeder (Schraubenlinie)</button>
+    </div>
+  </div>
+  <div class="menu"><button id="bExport" aria-haspopup="true">Export ▾</button>
+    <div class="pop hidden" id="mExport">
+      <div class="hint">3D-Modell</div>
+      <button data-act="x3mf">3MF (ISO/IEC 25422) – mit Skript</button>
+      <button data-act="xstl">STL (binär, mm)</button>
+      <button data-act="xstep">STEP AP214 (ISO 10303) – exakte Geometrie</button>
+      <button data-act="xglb">glTF/GLB (ISO/IEC 12113) – mit Skript</button>
+      <hr>
+      <div class="hint">Technische Zeichnung</div>
+      <button data-act="xpdf">PDF (maßstäblich)</button>
+      <button data-act="xsvg">SVG</button>
+      <button data-act="xdxf">DXF R2000 (exakte Bögen, Ellipsen, Splines)</button>
+      <button data-act="xdxf12">DXF R12 (für ältere Programme)</button>
+    </div>
+  </div>
+  <button id="bShare" class="editonly" title="Link mit dem Skript erzeugen">Teilen</button>
+  <button id="bHelp" title="Hilfe (F1)">?</button>
+  <button id="bTheme" title="Farbschema" aria-label="Farbschema"><svg viewBox="0 0 16 16" width="14" height="14" style="vertical-align:-2px"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button>
+</header>
+<main>
+  <section id="edPane" aria-label="Skript">
+    <div id="edHead"><span>Skript (P3S)</span><span class="sp"></span><span id="edPos"></span><button id="bUndo" title="Rückgängig (Strg+Z)">↶</button><button id="bRedo" title="Wiederholen (Strg+Y)">↷</button></div>
+    <div id="editor"><div id="gutter"></div><div id="stack"><pre id="hl" aria-hidden="true"></pre><textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Skript"></textarea></div></div>
+    <div id="out"></div>
+  </section>
+  <div class="split" id="splitL" title="Breite ändern (Doppelklick: Standard)"></div>
+  <section id="center">
+    <div id="tabs">
+      <button id="tModel" class="active">Modell</button>
+      <button id="tDraw">Zeichnung</button>
+      <span class="sp"></span>
+      <div id="toolOpts" class="editonly"></div>
+    </div>
+    <div id="viewWrap">
+      <canvas id="gl"></canvas>
+      <svg id="ov"></svg>
+      <div id="tools" class="editonly" role="toolbar" aria-label="Werkzeuge"></div>
+      <div id="viewPad">
+        <button data-v="iso" title="Isometrie (0)">Iso</button><button data-v="top" title="Draufsicht (7)">Oben</button><button data-v="fit" title="Einpassen (F)">Alles</button>
+        <button data-v="left" title="Seitenansicht von links (4)">Links</button><button data-v="front" title="Vorderansicht (1)">Vorne</button><button data-v="right" title="von rechts (6)">Rechts</button>
+        <button data-v="ortho" title="Parallel-/Zentralprojektion (O)">Ortho</button><button data-v="bottom" title="Untersicht">Unten</button><button data-v="back" title="Rückansicht">Hinten</button>
+      </div>
+      <div id="hint"></div>
+      <div id="toast"></div>
+    </div>
+    <div id="drawWrap" class="hidden">
+      <div id="drawBar">
+        <label>Teil <select id="dPart"></select></label>
+        <label>Format <select id="dSheet"><option value="auto">automatisch</option><option>A4</option><option>A3</option><option>A2</option></select></label>
+        <label>Maßstab <select id="dScale"><option value="auto">automatisch</option></select></label>
+        <label><input type="checkbox" id="dHidden" checked> verdeckte Kanten</label>
+        <label><input type="checkbox" id="dIso" checked> Isometrie</label>
+        <label><input type="checkbox" id="dDims" checked> Bemaßung</label>
+        <span class="sp" style="flex:1"></span>
+        <button data-act="xpdf">PDF</button><button data-act="xsvg">SVG</button><button data-act="xdxf">DXF</button>
+      </div>
+      <div id="drawMsg" class="hidden"></div>
+      <div id="drawView"><div class="paper"></div></div>
+    </div>
+  </section>
+  <div class="split editonly" id="splitR" title="Breite ändern"></div>
+  <aside id="insp" aria-label="Eigenschaften">
+    <section id="sSel"></section>
+    <section id="sPart"></section>
+    <section id="sParams"></section>
+    <section id="sDoc"></section>
+  </aside>
+</main>
+<footer>
+  <span id="stEval"></span>
+  <span id="stMesh"></span>
+  <span class="sp"></span>
+  <span class="editonly">Raster <select id="snap"><option value="0.1">0,1 mm</option><option value="0.5">0,5 mm</option><option value="1" selected>1 mm</option><option value="5">5 mm</option><option value="10">10 mm</option></select></span>
+  <span id="stSave"></span>
+  <span>mm · Z oben</span>
+</footer>
+<input type="file" id="fileIn" accept=".p3s,.txt,.3mf,.glb" class="hidden">
+<dialog id="dlg"><div class="dh"><h2 id="dlgT"></h2><button id="dlgX" aria-label="Schließen">✕</button></div><div class="db" id="dlgB"></div></dialog>
+
+<script src="kernel.js"></script>
+<script src="drawing.js"></script>
+<script src="io.js"></script>
+<script>
+'use strict';
+(function () {
+const K = window.PW3D_K, D = window.PW3D_D, IO = window.PW3D_IO;
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const el = (tag, attrs, ...kids) => { const e = document.createElement(tag); if (attrs) for (const k in attrs) { if (k === 'class') e.className = attrs[k]; else if (k.startsWith('on')) e.addEventListener(k.slice(2), attrs[k]); else if (attrs[k] != null) e.setAttribute(k, attrs[k]); } for (const c of kids) if (c != null) e.append(c); return e; };
+const fmt = (v, d) => K.formatNum(v, d == null ? 2 : d);
+const fmtDE = (v, d) => K.fmtDE(v, d == null ? 2 : d);
+const ls = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }, del(k) { try { localStorage.removeItem(k); } catch (e) {} } };
+const EMBEDDED = window.parent !== window;
+// hide the link to the main site inside other pages (e.g. Heftseiten), but not in a claude.ai artifact
+if (EMBEDDED && !window.claude) document.documentElement.classList.add('embedded');
+const params = new URLSearchParams(location.search);
+const VIEWER = params.has('view') || /(^|[#&])view\b/.test(location.hash);
+if (VIEWER) document.documentElement.classList.add('viewer');
+
+// ───────────────────────────── examples ─────────────────────────────
+const EXAMPLES = {
+  lagerbock: `# p3s 0.1
+# Lagerbock – Beispiel für Pauls 3D
+# Tipp: Bohrung im 3D-Fenster anklicken und an den Pfeilen ziehen.
+meta titel = "Lagerbock"
+meta sachnummer = "PW-0001"
+meta ersteller = "P. Muster"
+meta toleranz = "ISO 2768-m"
+
+param L = 100 in 60..200   # Länge der Grundplatte
+param B = 60 in 40..120    # Breite
+param t = 12 in 6..30      # Plattendicke
+param H = 70 in 40..150    # Höhe der Lagerachse
+param s = 16 in 8..30      # Wandstärke
+param d = tol(30, "H7")    # Lagerbohrung
+
+part "Lagerbock" = box(L, B, t, chamfer=1).material("S235JR")
+  + box(50, s, H).at(L/2 - 25, B/2 - s/2, 0)
+  + cylinder(d=50, h=s).rot(-90, 0, 0).at(L/2, B/2 - s/2, H)
+  - hole(d).rot(90, 0, 0).at(L/2, B/2 - s/2, H)
+  - cbore(M8).at(12, 12, t)
+  - cbore(M8).at(L - 12, 12, t)
+  - cbore(M8).at(12, B - 12, t)
+  - cbore(M8).at(L - 12, B - 12, t)
+  - thread(M6, depth=10).at(12, B/2, t)
+  - thread(M6, depth=10).at(L - 12, B/2, t)
+`,
+  verbindung: `# p3s 0.1
+# Schraubverbindung M8 – Baugruppe aus Normteilen
+meta titel = "Schraubverbindung M8"
+meta sachnummer = "PW-0100"
+meta ersteller = "P. Muster"
+
+param t1 = 10   # Dicke Lasche oben
+param t2 = 8    # Dicke Lasche unten
+
+part "Lasche oben" = box(60, 30, t1).at(0, 0, t2).material("S235JR")
+  - let bohrung = hole(M8).at(30, 15, t1 + t2)     # benennen …
+part "Lasche unten" = box(60, 30, t2).material("S235JR").color("#7f95ad")
+  - hole(M8).at(0, 0, -t1).from(bohrung)          # … und relativ dazu platzieren
+part "Scheibe" = washer(M8).from(bohrung)
+part "Schraube" = screw(M8, l=30).at(0, 0, M8.washer.h).from(bohrung).material("8.8")
+part "Mutter" = nut(M8).rot(0, 0, 30).at(0, 0, -t1 - t2 - M8.nut.m).from(bohrung).material("8.8")
+`,
+  welle: `# p3s 0.1
+# Antriebswelle – Drehteil aus einem Profil (r, z)
+meta titel = "Antriebswelle"
+meta sachnummer = "PW-0002"
+meta ersteller = "P. Muster"
+
+param l = 120          # Gesamtlänge
+param d1 = 20          # Lagersitz
+param d2 = 26          # Bund
+param d3 = 16          # Abtrieb
+
+part "Welle" = revolve((0, 0), (d1/2 - 1, 0), (d1/2, 1), (d1/2, 30), (d2/2, 30), (d2/2, 40),
+                        (d3/2, 40), (d3/2, l - 1), (d3/2 - 1, l), (0, l)).rot(0, 90, 0).material("C45")
+  - thread(M6, depth=12).rot(0, -90, 0)
+  - thread(M5, depth=10).rot(0, 90, 0).at(l, 0, 0)
+`,
+  halter: `# p3s 0.1
+# Kabelhalter für den 3D-Druck – Parameter und Muster
+meta titel = "Kabelhalter"
+meta sachnummer = "PW-0300"
+
+param n = 5 in 2..10     # Anzahl Schlitze
+param b = 8 in 4..16     # Schlitzbreite
+param a = 18 in 12..30   # Teilung
+
+let laenge = n * a + 12
+part "Kabelhalter" = box(laenge, 24, 16, chamfer=1).material("PETG")
+  - union(for i in 0..n-1: box(b, 26, 12).at(6 + a/2 - b/2 + i*a, -1, 6))
+  - union(for i in 0..n-1: cylinder(d=b, h=26).rot(-90, 0, 0).at(6 + a/2 + i*a, -1, 6))
+  - cbore(M4).at(4, 12, 6)
+  - cbore(M4).at(laenge - 4, 12, 6)
+`,
+  rohr: `# p3s 0.1
+# Rohrbogen mit Flanschen – Querschnitt entlang eines Pfades (sweep)
+meta titel = "Rohrbogen mit Flanschen"
+meta sachnummer = "PW-0400"
+meta ersteller = "P. Muster"
+
+param da = 26.9 in 10..60    # Rohr-Außendurchmesser
+param s = 2.3 in 1..6        # Wanddicke
+param rb = 40 in 30..120     # Biegeradius
+
+let weg = path((0, 0, 0), (120, 0, 0), (120, 90, 0), (120, 90, 70), r=rb)
+let flansch = tube(d=105, di=da - 2*s, h=14)
+  - polar(hole(14).at(37.5, 0, 14).rot(0, 0, 45), 4)
+
+part "Rohrbogen" = sweep(ring(da, da - 2*s), weg).material("1.4301")
+part "Flansch A" = flansch.rot(0, -90, 0).material("1.4301")
+part "Flansch B" = flansch.at(120, 90, 70).material("1.4301")
+`,
+  feder: `# p3s 0.1
+# Druckfeder – Kreisquerschnitt entlang einer Schraubenlinie
+meta titel = "Druckfeder"
+meta sachnummer = "PW-0410"
+
+param d = 2 in 0.5..5       # Drahtdurchmesser
+param Dm = 20 in 8..60      # mittlerer Windungsdurchmesser
+param P = 6 in 3..15        # Steigung
+param n = 6 in 2..20        # Windungen
+
+part "Feder" = sweep(circle(d), helix(d=Dm, pitch=P, turns=n)).material("C45")
+`,
+  neu: `# p3s 0.1
+meta titel = "Neues Teil"
+
+param L = 60   # Länge
+part "Teil 1" = box(L, 40, 10)
+`,
+};
+
+// ───────────────────────────── state ─────────────────────────────
+const kern = K.createKernel();
+const S = {
+  src: '', res: null, good: null, selUid: null, sel: null, hover: null, tool: 'select', tab: 'model',
+  topt: { size: 'M6', fit: 'mittel', depth: '', mode: 'add', bw: 20, bh: 20, cd: 20, ch: 20 },
+  docId: null, snap: 1, ortho: false,
+};
+const listeners = {};
+const emit = (ev, data) => (listeners[ev] || []).forEach(f => { try { f(data); } catch (e) { console.error(e); } });
+
+// ───────────────────────────── editor ─────────────────────────────
+const ta = $('#code'), hl = $('#hl'), gut = $('#gutter');
+const KW = new Set(['param', 'let', 'part', 'meta', 'fn', 'for', 'in', 'true', 'false']);
+const FN = new Set(['box', 'cylinder', 'cone', 'sphere', 'tube', 'extrude', 'revolve', 'hole', 'thread', 'cbore', 'screw', 'nut', 'washer', 'union', 'diff', 'intersect', 'linear', 'polar', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'sqrt', 'abs', 'floor', 'ceil', 'round', 'min', 'max', 'len', 'range', 'tol', 'pi', 'rect', 'circle', 'ring', 'polygon', 'path', 'arc', 'helix', 'sweep']);
+const TOKRE = /(#[^\n]*|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|("(?:[^"\\\n]|\\.)*"?)|((?:\d+(?:\.(?!\.)\d*)?|\.\d+)(?:[eE][+-]?\d+)?(?:mm|cm|deg|in|m|°)?)|([A-Za-z_À-ɏ][\wÀ-ɏ]*)|([+\-*/%^&|=<>!?:.,()[\]{}]+)/g;
+function tokenize(src) {
+  const out = [];
+  TOKRE.lastIndex = 0;
+  let m, prevDot = false;
+  while ((m = TOKRE.exec(src))) {
+    let cls = null;
+    if (m[1]) cls = 'c-com'; else if (m[2]) cls = 'c-str'; else if (m[3]) cls = 'c-num';
+    else if (m[4]) { const w = m[4]; cls = prevDot ? 'c-mth' : KW.has(w) ? 'c-kw' : /^M\d+$/.test(w) ? 'c-thr' : FN.has(w) ? 'c-fn' : null; }
+    else if (m[5]) cls = 'c-op';
+    prevDot = !!(m[5] && m[5].endsWith('.'));
+    if (cls) out.push({ s: m.index, e: m.index + m[0].length, cls });
+  }
+  return out;
+}
+const escH = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+let marks = [];
+function renderHL() {
+  const src = ta.value;
+  const toks = tokenize(src);
+  const ms = marks.filter(m => m.e > m.s || m.cls === 'm-err').map(m => m.e > m.s ? m : { s: m.s, e: Math.min(src.length, m.s + 1), cls: m.cls });
+  const pts = new Set([0, src.length]);
+  for (const t of toks) { pts.add(t.s); pts.add(t.e); }
+  for (const m of ms) { pts.add(Math.max(0, Math.min(src.length, m.s))); pts.add(Math.max(0, Math.min(src.length, m.e))); }
+  const P = [...pts].sort((a, b) => a - b);
+  let html = '', ti = 0;
+  for (let i = 0; i < P.length - 1; i++) {
+    const a = P[i], b = P[i + 1];
+    while (ti < toks.length && toks[ti].e <= a) ti++;
+    const cl = [];
+    if (ti < toks.length && toks[ti].s <= a && toks[ti].e >= b) cl.push(toks[ti].cls);
+    for (const m of ms) if (m.s <= a && m.e >= b) cl.push(m.cls);
+    const t = escH(src.slice(a, b));
+    html += cl.length ? `<span class="${cl.join(' ')}">${t}</span>` : t;
+  }
+  hl.innerHTML = html + '\n ';
+  // gutter
+  const lines = src.split('\n').length;
+  const errLines = new Set((S.res ? S.res.errors : []).map(e => lineOf(src, e.s)));
+  const cur = lineOf(src, ta.selectionStart);
+  let g = '';
+  for (let i = 1; i <= lines; i++) g += `<div class="${errLines.has(i) ? 'err' : i === cur ? 'cur' : ''}">${i}</div>`;
+  gut.innerHTML = g;
+  syncScroll();
+}
+function lineOf(src, pos) { let n = 1; for (let i = 0; i < pos && i < src.length; i++) if (src.charCodeAt(i) === 10) n++; return n; }
+function syncScroll() { hl.scrollTop = ta.scrollTop; hl.scrollLeft = ta.scrollLeft; gut.scrollTop = ta.scrollTop; }
+ta.addEventListener('scroll', syncScroll);
+function scrollToPos(pos) {
+  const line = lineOf(ta.value, pos);
+  const y = (line - 1) * 20;
+  if (y < ta.scrollTop + 20 || y > ta.scrollTop + ta.clientHeight - 40) ta.scrollTop = Math.max(0, y - ta.clientHeight / 3);
+  syncScroll();
+}
+// history (own undo, shared by script and 3D edits)
+const H = { list: [], i: -1, last: 0, typing: false };
+function hPush(text, sel, coalesce) {
+  const now = Date.now();
+  if (coalesce && H.typing && now - H.last < 800 && H.i === H.list.length - 1 && H.i > 0) { H.list[H.i] = { text, sel }; }
+  else { H.list = H.list.slice(0, H.i + 1); H.list.push({ text, sel }); if (H.list.length > 300) H.list.shift(); H.i = H.list.length - 1; }
+  H.last = now; H.typing = !!coalesce;
+}
+function undo() { if (H.i <= 0) return toast('Nichts rückgängig zu machen'); H.i--; H.typing = false; const s = H.list[H.i]; setSource(s.text, { commit: false, sel: s.sel }); }
+function redo() { if (H.i >= H.list.length - 1) return toast('Nichts zu wiederholen'); H.i++; H.typing = false; const s = H.list[H.i]; setSource(s.text, { commit: false, sel: s.sel }); }
+$('#bUndo').onclick = undo; $('#bRedo').onclick = redo;
+
+function setSource(text, o) {
+  o = o || {};
+  const changed = text !== ta.value;
+  if (changed) ta.value = text;
+  S.src = text;
+  if (o.sel) { try { ta.setSelectionRange(o.sel[0], o.sel[1]); } catch (e) {} }
+  if (o.commit !== false) hPush(text, [ta.selectionStart, ta.selectionEnd], false);
+  renderHL();
+  scheduleEval(o.now ? 0 : o.live ? -1 : 180);
+  scheduleSave();
+  if (!o.remote) emit('change', { source: text });
+}
+function applyEdits(edits, o) {
+  if (!edits || !edits.length) return;
+  const src = (o && o.base != null) ? o.base : ta.value;
+  const out = K.applyEdits(src, edits);
+  // keep caret sensible
+  let c = ta.selectionStart;
+  for (const e of edits.slice().sort((a, b) => a.s - b.s)) { if (e.e <= c) c += e.text.length - (e.e - e.s); }
+  setSource(out, Object.assign({ sel: [c, c] }, o));
+}
+ta.addEventListener('input', () => {
+  S.src = ta.value;
+  hPush(ta.value, [ta.selectionStart, ta.selectionEnd], true);
+  renderHL(); scheduleEval(250); scheduleSave(); emit('change', { source: ta.value });
+});
+ta.addEventListener('keydown', e => {
+  if (e.key === 'Tab') {
+    e.preventDefault();
+    const s = ta.selectionStart, en = ta.selectionEnd, v = ta.value;
+    if (s === en && !e.shiftKey) { applyEdits([{ s, e: en, text: '  ' }], { sel: [s + 2, s + 2] }); ta.setSelectionRange(s + 2, s + 2); }
+    else {
+      const ls0 = v.lastIndexOf('\n', s - 1) + 1;
+      const block = v.slice(ls0, en);
+      const nb = e.shiftKey ? block.replace(/^ {1,2}/gm, '') : block.replace(/^/gm, '  ');
+      setSource(v.slice(0, ls0) + nb + v.slice(en), { sel: [ls0, ls0 + nb.length] });
+      ta.setSelectionRange(ls0, ls0 + nb.length);
+    }
+  } else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    const s = ta.selectionStart, v = ta.value;
+    const ls0 = v.lastIndexOf('\n', s - 1) + 1;
+    let ind = /^[ \t]*/.exec(v.slice(ls0))[0];
+    if (/^part\b/.test(v.slice(ls0).trim()) || /[(\[,]\s*$/.test(v.slice(ls0, s))) ind += '  ';
+    applyEdits([{ s, e: ta.selectionEnd, text: '\n' + ind }]);
+    ta.setSelectionRange(s + 1 + ind.length, s + 1 + ind.length);
+  }
+});
+const caretSync = () => {
+  const p = ta.selectionStart;
+  $('#edPos').textContent = 'Zeile ' + lineOf(ta.value, p);
+  if (S.res && document.activeElement === ta) {
+    const l = K.leafAt(S.res, p);
+    if (l && l.uid !== S.selUid) select(l, { fromCode: true });
+  }
+  renderGutterCur();
+};
+function renderGutterCur() { const cur = lineOf(ta.value, ta.selectionStart); $$('#gutter div.cur').forEach(d => d.classList.remove('cur')); const d = gut.children[cur - 1]; if (d && !d.classList.contains('err')) d.classList.add('cur'); }
+ta.addEventListener('click', caretSync); ta.addEventListener('keyup', e => { if (!e.key.startsWith('Arrow') && !['Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) return; caretSync(); });
+
+// ───────────────────────────── editor assistance: signature help, completion, hover, path preview ─────────────────────────────
+const stack = $('#stack');
+const sigBox = el('div', { id: 'sig', class: 'assist hidden', role: 'tooltip' });
+const acBox = el('div', { id: 'ac', class: 'assist hidden', role: 'listbox' });
+const tipBox = el('div', { id: 'tip', class: 'assist hidden', role: 'tooltip' });
+stack.append(sigBox, acBox, tipBox);
+const measure = el('span', { style: 'position:absolute;visibility:hidden;white-space:pre;font:inherit' }, 'M'.repeat(100));
+stack.append(measure);
+let charW = 7.8;
+const PAD = { l: 10, t: 8 }, LH = 20;
+function remeasure() { const w = measure.getBoundingClientRect().width / 100; if (w > 0) charW = w; }
+requestAnimationFrame(remeasure);
+function lineCol(src, pos) { const ls0 = src.lastIndexOf('\n', pos - 1) + 1; let n = 1; for (let i = 0; i < ls0; i++) if (src.charCodeAt(i) === 10) n++; return { line: n, col: pos - ls0 }; }
+function caretXY(pos) { const { line, col } = lineCol(ta.value, pos); return { x: PAD.l + col * charW - ta.scrollLeft, y: PAD.t + (line - 1) * LH - ta.scrollTop }; }
+function posFromXY(x, y) {
+  const src = ta.value, line = Math.floor((y + ta.scrollTop - PAD.t) / LH), col = Math.round((x + ta.scrollLeft - PAD.l) / charW - 0.5);
+  if (line < 0) return -1;
+  let s = 0; for (let i = 0; i < line; i++) { s = src.indexOf('\n', s) + 1; if (s === 0) return -1; }
+  const e = src.indexOf('\n', s); const L = (e < 0 ? src.length : e) - s;
+  return col < 0 || col >= L ? -1 : s + col;
+}
+// scan the source up to pos: open brackets with call names, argument index, string/comment state
+function scanContext(src, pos) {
+  const frames = [];
+  let i = 0, lastId = null, lastIdS = -1, lastIdDot = false, lastSig = '';
+  while (i < pos) {
+    const c = src[i];
+    if (c === '#' || (c === '/' && src[i + 1] === '/')) { const e = src.indexOf('\n', i); if (e < 0 || e >= pos) return { frames, inComment: true }; i = e; continue; }
+    if (c === '/' && src[i + 1] === '*') { const e = src.indexOf('*/', i + 2); if (e < 0 || e + 2 > pos) return { frames, inComment: true }; i = e + 2; continue; }
+    if (c === '"' || c === "'") {
+      let j = i + 1; while (j < src.length && src[j] !== c && src[j] !== '\n') { if (src[j] === '\\') j++; j++; }
+      if (j >= pos) return { frames, inString: { s: i + 1, quote: c } };
+      i = j + 1; lastSig = 'str'; continue;
+    }
+    if (/[A-Za-z_À-ɏ]/.test(c)) { let j = i + 1; while (j < src.length && /[\wÀ-ɏ]/.test(src[j])) j++; lastIdDot = lastSig === '.'; lastId = src.slice(i, j); lastIdS = i; lastSig = 'id'; i = j; continue; }
+    if (c === '(' || c === '[') { frames.push({ ch: c, open: i, fn: c === '(' && lastSig === 'id' ? lastId : null, fnS: lastIdS, method: lastIdDot, arg: 0, argStart: i + 1 }); lastSig = c; i++; continue; }
+    if (c === ')' || c === ']') { frames.pop(); lastSig = c; i++; continue; }
+    if (c === ',') { const f = frames[frames.length - 1]; if (f) { f.arg++; f.argStart = i + 1; } lastSig = ','; i++; continue; }
+    if (!/\s/.test(c)) lastSig = c;
+    i++;
+  }
+  return { frames };
+}
+function callContext(src, pos) {
+  const ctx = scanContext(src, pos);
+  if (ctx.inComment) return null;
+  let ci = -1;
+  for (let k = ctx.frames.length - 1; k >= 0; k--) if (ctx.frames[k].fn) { ci = k; break; }
+  if (ci < 0) return { ctx };
+  const f = ctx.frames[ci];
+  const m = /^\s*([A-Za-z_][\w]*)\s*=(?!=)/.exec(src.slice(f.argStart, pos));
+  const doc = f.method ? K.METHOD_DOCS[f.fn] : K.DOCS[f.fn];
+  // point index for point-list functions: one point per argument, or all points in one list
+  let point = null;
+  if (doc && doc.sig[0] === '...' && !m) point = ctx.frames.length > ci + 2 ? ctx.frames[ci + 1].arg : f.arg;
+  return { ctx, call: f, name: f.fn, method: f.method, doc, named: m ? m[1] : null, point };
+}
+function fresh() { return S.res && S.res.src === ta.value ? S.res : null; }
+function valueAtCall(c) { const r = fresh(); return r && c && !c.method ? r.values.get(c.fnS) : null; }
+function wordAt(src, pos) {
+  let s = pos, e = pos;
+  while (s > 0 && /[\wÀ-ɏ]/.test(src[s - 1])) s--;
+  while (e < src.length && /[\wÀ-ɏ]/.test(src[e])) e++;
+  return s < e ? { s, e, text: src.slice(s, e), dot: src[s - 1] === '.' } : null;
+}
+function envValue(name) { const r = fresh() || S.good; if (!r || !r.env) return undefined; return r.env.vars.has(name) ? r.env.vars.get(name) : undefined; }
+function profileSVG(prof, active) {
+  const [x0, y0, x1, y1] = prof.bbox(), w = x1 - x0 || 1, h = y1 - y0 || 1, sz = 120, k = sz / Math.max(w, h), pad = 8;
+  const X = x => pad + (x - x0) * k, Y = y => pad + (y1 - y) * k;
+  let d = '';
+  for (const c of prof.contours) d += 'M' + c.map(p => X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join('L') + 'Z';
+  let pts = '';
+  if (prof.contours.length === 1 && prof.contours[0].length <= 24) prof.contours[0].forEach((p, i) => { pts += `<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="${i === active ? 4.5 : 2.5}" class="${i === active ? 'pa' : 'pp'}"/>`; });
+  const ox = X(0), oy = Y(0);
+  return `<svg width="${w * k + 2 * pad}" height="${h * k + 2 * pad}" class="prev"><path d="${d}" fill-rule="evenodd" class="pf"/><path d="M${ox - 6} ${oy}H${ox + 6}M${ox} ${oy - 6}V${oy + 6}" class="po"/>${pts}</svg>`;
+}
+function sigText(name, doc, method, active, named) {
+  const params = doc.sig.filter(p => p !== '...').concat(doc.sig[0] === '...' ? Object.keys(doc.p).filter(p => p !== '...') : []);
+  const parts = [];
+  if (doc.sig[0] === '...') parts.push(`<b class="${named ? '' : 'act'}">${escH(doc.p['...'] ? 'punkt₁, punkt₂, …' : '…')}</b>`);
+  for (const [i, p] of params.entries()) { const on = named ? p === named : doc.sig[0] !== '...' && i === active; parts.push(`<span class="${on ? 'act' : ''}">${p}${doc.sig[0] === '...' || i >= 3 ? '=…' : ''}</span>`); }
+  return `<code>${method ? '.' : ''}${name}(${parts.join(', ')})</code>`;
+}
+let sigTimer = 0;
+function updateAssist() {
+  clearTimeout(sigTimer);
+  sigTimer = setTimeout(renderSig, 60);
+}
+function renderSig() {
+  S.assistPath = null;
+  if (document.activeElement !== ta || !acBox.classList.contains('hidden')) { sigBox.classList.add('hidden'); requestDraw(); return; }
+  const pos = ta.selectionStart, src = ta.value;
+  const cc = callContext(src, pos);
+  let html = '';
+  if (cc && cc.doc) {
+    const { doc, name, named, point } = cc;
+    const active = cc.call.arg;
+    html += sigText(name, doc, cc.method, active, named);
+    const pname = named || (doc.sig[0] === '...' ? '...' : doc.sig[active]);
+    if (pname && doc.p[pname]) html += `<div class="pd"><b>${pname === '...' ? 'Punkt ' + ((point || 0) + 1) : pname}</b>: ${escH(doc.p[pname])}</div>`;
+    html += `<div class="dd">${escH(doc.d)}</div><div class="ex">Beispiel: <code>${escH(doc.ex)}</code></div>`;
+    const v = valueAtCall(cc.call);
+    if (v instanceof K.Profile) html += profileSVG(v, name === 'polygon' ? point : -1) + `<div class="dd">${escH(K.show(v))}</div>`;
+    if (v instanceof K.Path3) {
+      S.assistPath = { path: v, active: name === 'path' ? point : -1 };
+      const ctrl = v.ctrl || [];
+      if (ctrl.length) html += `<div class="pts">${ctrl.map((p, i) => `<span class="${i === point ? 'act' : ''}">${i + 1}: (${p.map(x => fmtDE(x, 1)).join('; ')})</span>`).join('')}</div>`;
+      html += `<div class="dd">${escH(K.show(v))} · Punkte im 3D-Fenster nummeriert</div>`;
+    }
+  } else {
+    // identifier under the caret holding a path or profile (e.g. a let)
+    const w = wordAt(src, pos);
+    const v = w && !w.dot ? envValue(w.text) : undefined;
+    if (v instanceof K.Path3) { S.assistPath = { path: v, active: -1 }; html = `<code>${escH(w.text)}</code> <div class="dd">${escH(K.show(v))} · im 3D-Fenster gezeigt</div>`; }
+    else if (v instanceof K.Profile) html = `<code>${escH(w.text)}</code>${profileSVG(v, -1)}<div class="dd">${escH(K.show(v))}</div>`;
+  }
+  requestDraw();
+  if (!html) { sigBox.classList.add('hidden'); return; }
+  sigBox.innerHTML = html;
+  sigBox.classList.remove('hidden');
+  placeBox(sigBox, pos, true);
+}
+function placeBox(box, pos, below) {
+  const p = caretXY(pos), W = stack.clientWidth, Hs = stack.clientHeight;
+  const bw = box.offsetWidth, bh = box.offsetHeight;
+  let x = Math.max(4, Math.min(W - bw - 4, p.x - 12)), y = p.y + LH + 2;
+  if (!below || y + bh > Hs - 4) y = p.y - bh - 4;
+  if (y < 4) y = Math.min(Hs - bh - 4, p.y + LH + 2);
+  box.style.left = x + 'px'; box.style.top = y + 'px';
+}
+// completion
+let ac = null; // {items, i, s, e}
+const MATS = () => Object.keys(K.NORM.MATERIALS);
+function completions(src, pos, force) {
+  const ctx = scanContext(src, pos);
+  if (ctx.inComment) return null;
+  if (ctx.inString) {
+    const before = src.slice(0, ctx.inString.s - 1);
+    const prefix = src.slice(ctx.inString.s, pos);
+    let list = null;
+    if (/\.material\(\s*$/.test(before)) list = MATS().map(m => ({ label: m, insert: m, detail: K.NORM.MATERIALS[m].label }));
+    else if (/\.from\(\s*$/.test(before)) { const r = fresh() || S.good; list = (r ? r.parts : []).map(p => ({ label: p.name, insert: p.name, detail: 'Teil' })); }
+    else if (/fit\s*=\s*$/.test(before)) list = ['fein', 'mittel', 'grob'].map(m => ({ label: m, insert: m, detail: 'ISO 273' }));
+    else if (/tol\([^,]*,\s*$/.test(before)) list = ['H7', 'H8', 'G7', 'F8', 'JS7', 'h6', 'h7', 'g6', 'f7', 'js6', 'k6', 'n6', 'p6'].map(m => ({ label: m, insert: m, detail: 'ISO 286' }));
+    else if (/meta\s+toleranz\s*=\s*$/.test(before)) list = ['f', 'm', 'c', 'v'].map(c => ({ label: 'ISO 2768-' + c, insert: 'ISO 2768-' + c, detail: 'Allgemeintoleranz' }));
+    if (!list) return null;
+    let e = pos; while (e < src.length && /[^"'\n)]/.test(src[e])) e++;
+    return { s: ctx.inString.s, e, str: ctx.inString.quote, items: list.filter(x => x.label.toLowerCase().startsWith(prefix.toLowerCase())) };
+  }
+  const w = wordAt(src, pos);
+  const s = w ? w.s : pos, prefix = src.slice(s, pos);
+  if (!force && prefix.length < 1) return null;
+  if (/^\d/.test(prefix)) return null;
+  const dot = src[s - 1] === '.';
+  let list = [];
+  if (dot) list = Object.entries(K.METHOD_DOCS).map(([k, d]) => ({ label: '.' + k, insert: k, fn: true, detail: d.d }));
+  else {
+    const cc = callContext(src, pos);
+    if (cc && cc.doc) for (const p of (cc.doc.sig[0] === '...' ? Object.keys(cc.doc.p).filter(p => p !== '...') : cc.doc.sig)) list.push({ label: p + '=', insert: p + '=', detail: cc.doc.p[p] || 'Parameter', kind: 'arg' });
+    const r = S.good;
+    if (r && r.env) for (const [k, v] of r.env.vars) list.push({ label: k, insert: k, detail: K.show(v).slice(0, 60), kind: 'var' });
+    for (const [k, d] of Object.entries(K.DOCS)) list.push({ label: k, insert: k, fn: true, detail: d.d, kind: d.cat });
+    for (const [k, d] of Object.entries(K.KEYWORD_DOCS)) list.push({ label: k, insert: k + ' ', detail: d, kind: 'Schlüsselwort' });
+    for (const k of Object.keys(K.NORM.METRIC)) list.push({ label: k, insert: k, detail: `Gewinde ${k}, Steigung ${fmtDE(K.NORM.METRIC[k].P)}`, kind: 'Gewinde' });
+  }
+  const pl = prefix.toLowerCase();
+  const seen = new Set();
+  const items = list.filter(x => { const l = x.label.replace(/^\./, '').toLowerCase(); if (seen.has(x.label) || !(l.startsWith(pl) || (pl.length > 1 && l.includes(pl)))) return false; seen.add(x.label); return true; })
+    .sort((a, b) => (b.label.replace(/^\./, '').toLowerCase().startsWith(pl) - a.label.replace(/^\./, '').toLowerCase().startsWith(pl)) || (a.kind === 'arg' ? -1 : b.kind === 'arg' ? 1 : 0) || a.label.length - b.label.length)
+    .slice(0, 9);
+  if (!items.length || (items.length === 1 && items[0].insert === prefix)) return null;
+  return { s, e: w ? w.e : pos, items };
+}
+function openAC(force) {
+  const r = completions(ta.value, ta.selectionStart, force);
+  if (!r || !r.items.length) return closeAC();
+  ac = Object.assign(r, { i: 0 });
+  acBox.innerHTML = '';
+  r.items.forEach((it, i) => acBox.append(el('div', { class: 'ai' + (i === 0 ? ' on' : ''), role: 'option', onmousedown: e => { e.preventDefault(); ac.i = i; acceptAC(); } }, el('span', { class: 'al' }, it.label), el('span', { class: 'ad' }, it.detail || ''))));
+  acBox.classList.remove('hidden');
+  sigBox.classList.add('hidden');
+  placeBox(acBox, r.s, true);
+}
+function closeAC() { ac = null; acBox.classList.add('hidden'); }
+function acceptAC() {
+  const it = ac.items[ac.i], src = ta.value;
+  let text = it.insert, caret = ac.s + text.length;
+  if (ac.str) { // close the string and step over a closing bracket that directly follows
+    const hasQ = src[ac.e] === ac.str;
+    if (!hasQ) text += ac.str;
+    caret = ac.s + text.length + (hasQ ? 1 : 0);
+    if (src[ac.e + (hasQ ? 1 : 0)] === ')') caret++;
+  }
+  else if (it.fn && src[ac.e] !== '(') { text += '()'; caret = ac.s + text.length - 1; }
+  else if (it.fn) caret = ac.s + text.length + 1;
+  const s0 = ac.s, e0 = ac.e;
+  closeAC();
+  applyEdits([{ s: s0, e: e0, text }], {});
+  ta.setSelectionRange(caret, caret);
+  updateAssist();
+}
+ta.addEventListener('keydown', e => {
+  if (e.key === ' ' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); openAC(true); return; }
+  if (!ac) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopImmediatePropagation(); ac.i = (ac.i + (e.key === 'ArrowDown' ? 1 : -1) + ac.items.length) % ac.items.length; [...acBox.children].forEach((c, i) => c.classList.toggle('on', i === ac.i)); return; }
+  if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); e.stopImmediatePropagation(); acceptAC(); return; }
+  if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeAC(); return; }
+}, true);
+ta.addEventListener('input', e => {
+  const ch = e.data || '';
+  if (e.inputType === 'insertText' && /[\wÀ-ɏ."=(]/.test(ch)) { if (ch === '(' ) closeAC(); else openAC(false); }
+  else closeAC();
+  updateAssist();
+});
+ta.addEventListener('keyup', e => { if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key) && !ac) updateAssist(); });
+ta.addEventListener('click', () => { closeAC(); updateAssist(); });
+ta.addEventListener('focus', updateAssist);
+ta.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== ta) { closeAC(); sigBox.classList.add('hidden'); S.assistPath = null; requestDraw(); } }, 150));
+ta.addEventListener('scroll', () => { closeAC(); sigBox.classList.add('hidden'); tipBox.classList.add('hidden'); });
+// hover help
+let tipTimer = 0, tipPos = -1;
+ta.addEventListener('mousemove', e => {
+  const r = ta.getBoundingClientRect();
+  const pos = posFromXY(e.clientX - r.left, e.clientY - r.top);
+  if (pos === tipPos) return;
+  tipPos = pos; tipBox.classList.add('hidden'); clearTimeout(tipTimer);
+  if (pos < 0) return;
+  tipTimer = setTimeout(() => showTip(pos, e.clientX - r.left, e.clientY - r.top), 450);
+});
+ta.addEventListener('mouseleave', () => { clearTimeout(tipTimer); tipBox.classList.add('hidden'); tipPos = -1; });
+function showTip(pos, mx, my) {
+  const src = ta.value, res = S.res;
+  let html = '';
+  const err = res && res.src === src && res.errors.find(er => pos >= er.s && pos <= Math.max(er.e, er.s + 1));
+  if (err) html += `<div class="te">${escH(err.msg)}</div>`;
+  const w = wordAt(src, pos);
+  if (w) {
+    const t = w.text;
+    const d = w.dot ? K.METHOD_DOCS[t] : K.DOCS[t];
+    if (d) html += sigText(t, d, w.dot, -1, null) + `<div class="dd">${escH(d.d)}</div><div class="ex">Beispiel: <code>${escH(d.ex)}</code></div>`;
+    else if (K.KEYWORD_DOCS[t]) html += `<code>${escH(K.KEYWORD_DOCS[t])}</code>`;
+    else if (K.NORM.METRIC[t]) { const m = K.NORM.METRIC[t]; html += `<b>${t}</b> Regelgewinde (ISO 261): Steigung ${fmtDE(m.P)} · Kernloch Ø${fmtDE(m.tap)} · Durchgangsloch ${m.clr.map(x => fmtDE(x)).join(' / ')} (fein/mittel/grob, ISO 273) · Schlüsselweite Mutter ${fmtDE(m.nut.s)}<div class="verify">Normwerte prüfen</div>`; }
+    else if (K.NORM.MATERIALS[t]) html += `<b>${escH(K.NORM.MATERIALS[t].label)}</b> · Dichte ${fmtDE(K.NORM.MATERIALS[t].rho)} g/cm³`;
+    else {
+      const v = envValue(t);
+      if (v !== undefined) {
+        const p = (S.good && S.good.params || []).find(x => x.name === t);
+        html += `<code>${escH(t)}</code> = ${escH(K.show(v))}${p && p.label ? `<div class="dd">${escH(p.label)}</div>` : ''}`;
+        if (v instanceof K.Profile) html += profileSVG(v, -1);
+      }
+    }
+  }
+  if (!html) return;
+  tipBox.innerHTML = html;
+  tipBox.classList.remove('hidden');
+  const W = stack.clientWidth;
+  tipBox.style.left = Math.max(4, Math.min(W - tipBox.offsetWidth - 4, mx - 20)) + 'px';
+  tipBox.style.top = (my + 18 + tipBox.offsetHeight > stack.clientHeight ? my - tipBox.offsetHeight - 10 : my + 18) + 'px';
+}
+
+
+// ───────────────────────────── evaluation ─────────────────────────────
+let evalTimer = 0, evalRaf = 0;
+function scheduleEval(ms) {
+  clearTimeout(evalTimer); cancelAnimationFrame(evalRaf);
+  if (ms < 0) evalRaf = requestAnimationFrame(doEval);
+  else evalTimer = setTimeout(doEval, ms);
+}
+function doEval() {
+  const res = kern.run(S.src);
+  S.res = res;
+  if (!res.errors.length || res.parts.length) S.good = res;
+  // restore selection by uid, else by kind+ordinal
+  if (S.selUid) {
+    let l = res.leaves.find(x => x.uid === S.selUid);
+    if (!l && S.selKey) l = res.leaves.filter(x => x.kind === S.selKey.kind && x.part === S.selKey.part)[S.selKey.n];
+    S.sel = l || null; if (!l) S.selUid = null;
+  }
+  if (S.pendingSelectEnd != null) {
+    const l = res.leaves.find(x => x.nodeE === S.pendingSelectEnd && x.edgeOp);
+    S.pendingSelectEnd = null;
+    if (l) { S.sel = l; S.selUid = l.uid; }
+  }
+  if (S.pendingSelectAt != null) {
+    const l = res.leaves.find(x => x.nodeS === S.pendingSelectAt);
+    S.pendingSelectAt = null;
+    if (l) { S.sel = l; S.selUid = l.uid; }
+  }
+  updateMarks();
+  renderHL();
+  renderOut();
+  const stale = !!(res.errors.length && !res.parts.length && S.good && S.good !== res && S.good.parts.length);
+  S.stale = stale;
+  wrap.classList.toggle('stale', stale);
+  if (!stale) { uploadMeshes(); renderInspector(); }
+  updateStatus();
+  if (S.tab === 'draw') scheduleDrawing();
+  if (!S.fitted && res.parts.length) { S.fitted = true; fitView(); }
+  requestDraw();
+  emit('eval', res);
+}
+function updateMarks() {
+  marks = [];
+  const r = S.res;
+  if (!r) return;
+  for (const e of r.errors) marks.push({ s: e.s, e: e.e, cls: 'm-err' });
+  if (S.sel) {
+    if (S.sel.edgeOp && S.sel.node.fn && S.sel.node.fn.nameS != null) marks.push({ s: S.sel.node.fn.nameS - 1, e: S.sel.nodeE, cls: 'm-sel' });
+    else marks.push({ s: S.sel.nodeS, e: S.sel.nodeE, cls: 'm-sel' });
+    for (const c of S.sel.chain) if (c.node && c.node.fn && c.node.fn.nameS != null) marks.push({ s: c.node.fn.nameS - 1, e: c.node.e, cls: 'm-sel' });
+  }
+  if (S.hover && (!S.sel || S.hover.uid !== S.sel.uid)) marks.push({ s: S.hover.nodeS, e: S.hover.nodeE, cls: 'm-hov' });
+}
+function renderOut() {
+  const r = S.res, o = $('#out');
+  o.innerHTML = '';
+  for (const e of r.errors) o.append(el('div', { class: 'e', onclick: () => { ta.focus(); ta.setSelectionRange(e.s, e.e); scrollToPos(e.s); } }, `Zeile ${lineOf(S.src, e.s)}: ${e.msg}`,
+    e.fix ? el('button', { class: 'fix', onclick: ev => { ev.stopPropagation(); applyEdits([e.fix], { now: true }); } }, e.fix.label) : null));
+  for (const w of r.warnings) o.append(el('div', { class: 'w', onclick: () => { ta.focus(); ta.setSelectionRange(w.s, w.e); scrollToPos(w.s); } }, `Zeile ${lineOf(S.src, w.s)}: ${w.msg}`));
+  for (const n of r.notes) o.append(el('div', { class: 'n', onclick: () => { ta.focus(); ta.setSelectionRange(n.s, n.e); } }, `Zeile ${lineOf(S.src, n.s)}: ${n.text}`));
+  for (const p of r.parts) if (!p.props.valid) o.append(el('div', { class: 'w' }, `„${p.name}“: Geometrie ist nicht gültig (OpenCascade-Prüfung) – Export prüfen`));
+  o.classList.toggle('hidden', !o.childElementCount);
+}
+function updateStatus() {
+  const r = S.res;
+  let tris = 0, tight = true;
+  for (const p of r.parts) { tris += p.props.tris; tight = tight && p.props.valid; }
+  $('#stEval').innerHTML = r.errors.length ? `<span class="bad">● ${r.errors.length} Fehler</span> · ${r.time} ms` : `<span class="ok">●</span> ausgewertet in ${r.time} ms`;
+  $('#stMesh').textContent = `${r.parts.length} Teil${r.parts.length === 1 ? '' : 'e'} · exakte Geometrie · ${tight ? 'gültig' : 'ungültig'}`;
+  const t = r.meta.titel || (r.parts[0] && r.parts[0].name) || 'Ohne Titel';
+  $('#docTitle').textContent = t;
+  document.title = t + ' – Pauls 3D';
+}
+
+// ───────────────────────────── local storage (local-first) ─────────────────────────────
+let saveTimer = 0;
+function scheduleSave() { clearTimeout(saveTimer); $('#stSave').textContent = '…'; saveTimer = setTimeout(saveLocal, 400); }
+function docsIndex() { try { return JSON.parse(ls.get('pw3d.docs', '[]')); } catch (e) { return []; } }
+function saveLocal() {
+  if (VIEWER && !S.docId) return;
+  if (!S.docId) S.docId = 'd' + Date.now().toString(36);
+  const ok = ls.set('pw3d.doc.' + S.docId, S.src);
+  const idx = docsIndex().filter(d => d.id !== S.docId);
+  const title = (S.res && S.res.meta.titel) || (S.res && S.res.parts[0] && S.res.parts[0].name) || 'Ohne Titel';
+  idx.unshift({ id: S.docId, title, updated: Date.now(), demo: S.demo || false });
+  ls.set('pw3d.docs', JSON.stringify(idx.slice(0, 200)));
+  ls.set('pw3d.current', S.docId);
+  $('#stSave').textContent = ok ? 'lokal gespeichert' : 'nicht gespeichert (Speicher gesperrt)';
+}
+function openDoc(id) {
+  const src = ls.get('pw3d.doc.' + id, null);
+  if (src == null) return toast('Dokument nicht gefunden');
+  S.docId = id; S.demo = (docsIndex().find(d => d.id === id) || {}).demo;
+  loadSource(src);
+}
+function newDoc(src, demo) { saveLocal(); S.docId = null; S.demo = !!demo; loadSource(src); saveLocal(); }
+function loadSource(src) {
+  S.selUid = null; S.sel = null; S.fitted = false;
+  H.list = []; H.i = -1;
+  kern.clearCache();
+  setSource(src, { now: true, sel: [0, 0] });
+  ta.scrollTop = 0;
+}
+
+// ───────────────────────────── WebGL renderer ─────────────────────────────
+const canvas = $('#gl'), ov = $('#ov'), wrap = $('#viewWrap');
+const gl = canvas.getContext('webgl2', { antialias: true, alpha: true, preserveDrawingBuffer: false });
+if (!gl) { $('#hint').textContent = 'WebGL2 ist in diesem Browser nicht verfügbar – 3D-Ansicht deaktiviert. Skript und Zeichnung funktionieren.'; }
+const M = { // column-major mat4
+  mul(a, b) { const r = new Float32Array(16); for (let c = 0; c < 4; c++) for (let rI = 0; rI < 4; rI++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + rI] * b[c * 4 + k]; r[c * 4 + rI] = s; } return r; },
+  persp(fy, asp, n, f) { const t = 1 / Math.tan(fy / 2); return new Float32Array([t / asp, 0, 0, 0, 0, t, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, 2 * f * n / (n - f), 0]); },
+  ortho(l, r, b, t, n, f) { return new Float32Array([2 / (r - l), 0, 0, 0, 0, 2 / (t - b), 0, 0, 0, 0, -2 / (f - n), 0, -(r + l) / (r - l), -(t + b) / (t - b), -(f + n) / (f - n), 1]); },
+  look(e, c, u) { const z = K.vec.norm(K.vec.sub(e, c)), x = K.vec.norm(K.vec.cross(u, z)), y = K.vec.cross(z, x); return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -K.vec.dot(x, e), -K.vec.dot(y, e), -K.vec.dot(z, e), 1]); },
+  inv(m) {
+    const a = m, r = new Float32Array(16);
+    const b00 = a[0] * a[5] - a[1] * a[4], b01 = a[0] * a[6] - a[2] * a[4], b02 = a[0] * a[7] - a[3] * a[4], b03 = a[1] * a[6] - a[2] * a[5], b04 = a[1] * a[7] - a[3] * a[5], b05 = a[2] * a[7] - a[3] * a[6];
+    const b06 = a[8] * a[13] - a[9] * a[12], b07 = a[8] * a[14] - a[10] * a[12], b08 = a[8] * a[15] - a[11] * a[12], b09 = a[9] * a[14] - a[10] * a[13], b10 = a[9] * a[15] - a[11] * a[13], b11 = a[10] * a[15] - a[11] * a[14];
+    let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06; if (!det) return r; det = 1 / det;
+    r[0] = (a[5] * b11 - a[6] * b10 + a[7] * b09) * det; r[1] = (a[2] * b10 - a[1] * b11 - a[3] * b09) * det; r[2] = (a[13] * b05 - a[14] * b04 + a[15] * b03) * det; r[3] = (a[10] * b04 - a[9] * b05 - a[11] * b03) * det;
+    r[4] = (a[6] * b08 - a[4] * b11 - a[7] * b07) * det; r[5] = (a[0] * b11 - a[2] * b08 + a[3] * b07) * det; r[6] = (a[14] * b02 - a[12] * b05 - a[15] * b01) * det; r[7] = (a[8] * b05 - a[10] * b02 + a[11] * b01) * det;
+    r[8] = (a[4] * b10 - a[5] * b08 + a[7] * b06) * det; r[9] = (a[1] * b08 - a[0] * b10 - a[3] * b06) * det; r[10] = (a[12] * b04 - a[13] * b02 + a[15] * b00) * det; r[11] = (a[9] * b02 - a[8] * b04 - a[11] * b00) * det;
+    r[12] = (a[5] * b07 - a[4] * b09 - a[6] * b06) * det; r[13] = (a[0] * b09 - a[1] * b07 + a[2] * b06) * det; r[14] = (a[13] * b01 - a[12] * b03 - a[14] * b00) * det; r[15] = (a[8] * b03 - a[9] * b01 + a[10] * b00) * det;
+    return r;
+  },
+  xf(m, p) { const x = p[0], y = p[1], z = p[2]; const w = m[3] * x + m[7] * y + m[11] * z + m[15]; return [(m[0] * x + m[4] * y + m[8] * z + m[12]) / w, (m[1] * x + m[5] * y + m[9] * z + m[13]) / w, (m[2] * x + m[6] * y + m[10] * z + m[14]) / w]; },
+};
+function shader(vs, fs) {
+  const p = gl.createProgram();
+  for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh); if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh)); gl.attachShader(p, sh); }
+  gl.linkProgram(p);
+  const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(p, i); u[a.name] = gl.getUniformLocation(p, a.name); }
+  return { p, u };
+}
+let PM, PL;
+if (gl) {
+  PM = shader(`#version 300 es
+in vec3 p; in vec3 n; in float leaf;
+uniform mat4 mvp; uniform mat4 view;
+out vec3 vn; out float vl; out vec3 vp;
+void main(){ gl_Position = mvp * vec4(p, 1.0); vn = mat3(view) * n; vl = leaf; vp = (view * vec4(p, 1.0)).xyz; }`, `#version 300 es
+precision highp float;
+in vec3 vn; in float vl; in vec3 vp;
+uniform vec3 color; uniform float sel; uniform float hov; uniform vec3 selc; uniform float alpha;
+out vec4 o;
+void main(){
+  vec3 N = normalize(vn); if (!gl_FrontFacing) N = -N;
+  vec3 V = normalize(-vp);
+  vec3 L1 = normalize(vec3(0.35, 0.55, 1.0));
+  vec3 L2 = normalize(vec3(-0.6, -0.2, 0.4));
+  float d = 0.32 + 0.55 * max(dot(N, L1), 0.0) + 0.18 * max(dot(N, L2), 0.0) + 0.12 * max(dot(N, V), 0.0);
+  vec3 c = color;
+  if (abs(vl - sel) < 0.5) c = mix(c, selc, 0.62);
+  else if (abs(vl - hov) < 0.5) c = mix(c, selc, 0.32);
+  float sp = pow(max(dot(reflect(-L1, N), V), 0.0), 48.0) * 0.22;
+  o = vec4(c * d + sp, alpha);
+}`);
+  PL = shader(`#version 300 es
+in vec3 p; uniform mat4 mvp;
+void main(){ gl_Position = mvp * vec4(p, 1.0); gl_Position.z -= 4e-5 * gl_Position.w; }`, `#version 300 es
+precision highp float; uniform vec4 color; out vec4 o; void main(){ o = color; }`);
+}
+const G = { parts: [], ghost: null };
+function buf(data, target) { const b = gl.createBuffer(); gl.bindBuffer(target || gl.ARRAY_BUFFER, b); gl.bufferData(target || gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); return b; }
+function freeG() { for (const p of G.parts) for (const b of [p.pos, p.nrm, p.leaf, p.edges]) gl.deleteBuffer(b); G.parts = []; }
+function uploadMeshes() {
+  if (!gl) return;
+  freeG();
+  const r = S.res;
+  for (const p of r.parts) {
+    const m = p.mesh;
+    const leaf = new Float32Array(m.tri.length);
+    for (let t = 0; t < m.triLeaf.length; t++) leaf[t * 3] = leaf[t * 3 + 1] = leaf[t * 3 + 2] = m.triLeaf[t];
+    G.parts.push({ pos: buf(m.pos), nrm: buf(m.nrm), leaf: buf(leaf), n: m.pos.length / 3, edges: buf(m.lines), ne: m.lines.length / 3, color: hexRGB(p.color), part: p });
+  }
+  updateGhost();
+}
+function updateGhost() {
+  if (!gl) return;
+  if (G.ghost) { gl.deleteBuffer(G.ghost.pos); gl.deleteBuffer(G.ghost.edges); G.ghost = null; }
+  const l = S.sel;
+  if (!l || !l.local) return;
+  let lm = null;
+  try { lm = K.leafMesh(l); } catch (e) { return; }
+  if (!lm) return;
+  const bb = sceneBBox();
+  const P = lm.pos.slice(), E = lm.lines.slice();
+  for (const A of [P, E]) for (let i = 0; i < A.length; i += 3) { const q = clampBox([A[i], A[i + 1], A[i + 2]], bb); A[i] = q[0]; A[i + 1] = q[1]; A[i + 2] = q[2]; }
+  G.ghost = { pos: buf(P), n: P.length / 3, edges: buf(E), ne: E.length / 3, neg: l.sign < 0 };
+}
+function clampBox(p, bb, l) { // keep "through" holes from drawing kilometres of ghost
+  if (!bb) return p;
+  const pad = 2;
+  return [Math.max(bb.min[0] - pad, Math.min(bb.max[0] + pad, p[0])), Math.max(bb.min[1] - pad, Math.min(bb.max[1] + pad, p[1])), Math.max(bb.min[2] - pad, Math.min(bb.max[2] + pad, p[2]))];
+}
+function hexRGB(h) { return [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255]; }
+function sceneBBox() {
+  const r = S.res; if (!r || !r.parts.length) return null;
+  const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+  for (const p of r.parts) for (let i = 0; i < 3; i++) { mn[i] = Math.min(mn[i], p.props.bbox.min[i]); mx[i] = Math.max(mx[i], p.props.bbox.max[i]); }
+  return isFinite(mn[0]) ? { min: mn, max: mx } : null;
+}
+// camera (Z up)
+const cam = { t: [0, 0, 0], dist: 300, az: -55 * Math.PI / 180, el: 28 * Math.PI / 180, fov: 30 * Math.PI / 180, anim: null };
+let VP = null, VIEW = null, W = 1, Hh = 1;
+function camEye() { const c = Math.cos(cam.el); return [cam.t[0] + cam.dist * c * Math.cos(cam.az), cam.t[1] + cam.dist * c * Math.sin(cam.az), cam.t[2] + cam.dist * Math.sin(cam.el)]; }
+function matrices() {
+  const eye = camEye();
+  const up = Math.abs(Math.cos(cam.el)) < 1e-4 ? [-Math.cos(cam.az) * Math.sign(Math.sin(cam.el)), -Math.sin(cam.az) * Math.sign(Math.sin(cam.el)), 0] : [0, 0, 1];
+  VIEW = M.look(eye, cam.t, up);
+  const asp = W / Hh, near = cam.dist / 200, far = cam.dist * 60;
+  let P;
+  if (S.ortho) { const h = cam.dist * Math.tan(cam.fov / 2); P = M.ortho(-h * asp, h * asp, -h, h, -far, far); }
+  else P = M.persp(cam.fov, asp, near, far);
+  VP = M.mul(P, VIEW);
+}
+function proj(p) { const q = M.xf(VP, p); return [(q[0] + 1) / 2 * W, (1 - q[1]) / 2 * Hh, q[2]]; }
+function rayAt(x, y) {
+  const inv = M.inv(VP);
+  const nx = x / W * 2 - 1, ny = 1 - y / Hh * 2;
+  const a = M.xf(inv, [nx, ny, -1]), b = M.xf(inv, [nx, ny, 1]);
+  return { o: a, d: K.vec.norm(K.vec.sub(b, a)) };
+}
+let drawReq = 0;
+function requestDraw() { if (!drawReq) drawReq = requestAnimationFrame(draw); }
+function resize() {
+  const r = wrap.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
+  W = Math.max(1, r.width); Hh = Math.max(1, r.height);
+  canvas.width = Math.round(W * dpr); canvas.height = Math.round(Hh * dpr);
+  ov.setAttribute('viewBox', `0 0 ${W} ${Hh}`);
+  requestDraw();
+}
+new ResizeObserver(resize).observe(wrap);
+function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+function draw() {
+  drawReq = 0;
+  if (cam.anim) {
+    const a = cam.anim, k = Math.min(1, (performance.now() - a.t0) / 280), e = k * (2 - k);
+    cam.az = a.az0 + (a.az1 - a.az0) * e; cam.el = a.el0 + (a.el1 - a.el0) * e; cam.dist = a.d0 + (a.d1 - a.d0) * e;
+    cam.t = K.vec.lerp(a.t0v, a.t1v, e);
+    if (k >= 1) cam.anim = null; else requestDraw();
+  }
+  matrices();
+  if (gl) {
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
+    drawGrid();
+    gl.useProgram(PM.p);
+    gl.uniformMatrix4fv(PM.u.mvp, false, VP); gl.uniformMatrix4fv(PM.u.view, false, VIEW);
+    gl.uniform1f(PM.u.sel, S.sel ? S.sel.id : -9); gl.uniform1f(PM.u.hov, S.hover ? S.hover.id : -9);
+    gl.uniform3fv(PM.u.selc, hexRGB(cssVar('--accent') || '#2f6fdb')); gl.uniform1f(PM.u.alpha, 1);
+    gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 2);
+    const ap = gl.getAttribLocation(PM.p, 'p'), an = gl.getAttribLocation(PM.p, 'n'), al = gl.getAttribLocation(PM.p, 'leaf');
+    for (const g of G.parts) {
+      gl.uniform3fv(PM.u.color, g.color);
+      gl.bindBuffer(gl.ARRAY_BUFFER, g.pos); gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap, 3, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, g.nrm); gl.enableVertexAttribArray(an); gl.vertexAttribPointer(an, 3, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, g.leaf); gl.enableVertexAttribArray(al); gl.vertexAttribPointer(al, 1, gl.FLOAT, false, 0, 0);
+      gl.drawArrays(gl.TRIANGLES, 0, g.n);
+    }
+    gl.disableVertexAttribArray(an); gl.disableVertexAttribArray(al);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    const dark = document.documentElement.classList.contains('dark');
+    for (const g of G.parts) lines(g.edges, g.ne, dark ? [0.01, 0.015, 0.02, 1] : [0.05, 0.06, 0.08, 1]);
+    if (G.ghost) {
+      gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+      gl.useProgram(PM.p);
+      gl.uniform3fv(PM.u.color, G.ghost.neg ? [0.9, 0.45, 0.15] : hexRGB(cssVar('--accent'))); gl.uniform1f(PM.u.alpha, 0.16); gl.uniform1f(PM.u.sel, -9); gl.uniform1f(PM.u.hov, -9);
+      gl.bindBuffer(gl.ARRAY_BUFFER, G.ghost.pos); gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap, 3, gl.FLOAT, false, 0, 0);
+      gl.vertexAttrib3f(an, 0, 0, 1); gl.vertexAttrib1f(al, -9);
+      gl.drawArrays(gl.TRIANGLES, 0, G.ghost.n);
+      gl.disable(gl.DEPTH_TEST);
+      lines(G.ghost.edges, G.ghost.ne, G.ghost.neg ? [0.9, 0.45, 0.15, 0.55] : [...hexRGB(cssVar('--accent')), 0.55]);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthMask(true); gl.disable(gl.BLEND);
+    }
+  }
+  drawOverlay();
+}
+let gridBuf = null, gridKey = '';
+function drawGrid() {
+  const step = Math.pow(10, Math.floor(Math.log10(cam.dist / 6)));
+  const ext = step * 60;
+  const cx = Math.round(cam.t[0] / step) * step, cy = Math.round(cam.t[1] / step) * step;
+  const key = step + ':' + cx + ':' + cy;
+  if (key !== gridKey) {
+    gridKey = key;
+    const minor = [], major = [];
+    for (let i = -60; i <= 60; i++) {
+      const x = cx + i * step, y = cy + i * step;
+      const arr = (Math.round(x / step) % 10 === 0) ? major : minor, arr2 = (Math.round(y / step) % 10 === 0) ? major : minor;
+      arr.push(x, cy - ext, 0, x, cy + ext, 0); arr2.push(cx - ext, y, 0, cx + ext, y, 0);
+    }
+    if (gridBuf) { gl.deleteBuffer(gridBuf.a); gl.deleteBuffer(gridBuf.b); }
+    gridBuf = { a: buf(new Float32Array(minor)), na: minor.length / 3, b: buf(new Float32Array(major)), nb: major.length / 3 };
+  }
+  const dark = document.documentElement.classList.contains('dark');
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+  lines(gridBuf.a, gridBuf.na, dark ? [1, 1, 1, 0.07] : [0, 0, 0, 0.09]);
+  lines(gridBuf.b, gridBuf.nb, dark ? [1, 1, 1, 0.16] : [0, 0, 0, 0.2]);
+  const L = step * 10;
+  const ax = new Float32Array([0, 0, 0, L, 0, 0]), ay = new Float32Array([0, 0, 0, 0, L, 0]), az = new Float32Array([0, 0, 0, 0, 0, L]);
+  for (const [a, c] of [[ax, [0.85, 0.2, 0.2, 0.9]], [ay, [0.2, 0.65, 0.25, 0.9]], [az, [0.2, 0.4, 0.9, 0.9]]]) { const b = buf(a); lines(b, 2, c); gl.deleteBuffer(b); }
+  gl.depthMask(true); gl.disable(gl.BLEND);
+}
+function lines(b, n, color) {
+  if (!n) return;
+  gl.useProgram(PL.p);
+  gl.uniformMatrix4fv(PL.u.mvp, false, VP); gl.uniform4fv(PL.u.color, color);
+  const ap = gl.getAttribLocation(PL.p, 'p');
+  gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap, 3, gl.FLOAT, false, 0, 0);
+  gl.drawArrays(gl.LINES, 0, n);
+}
+function animateTo(az, el, dist, t) {
+  // shortest azimuth path
+  let a0 = cam.az; while (az - a0 > Math.PI) a0 += 2 * Math.PI; while (az - a0 < -Math.PI) a0 -= 2 * Math.PI;
+  cam.anim = { t0: performance.now(), az0: a0, az1: az, el0: cam.el, el1: el, d0: cam.dist, d1: dist == null ? cam.dist : dist, t0v: cam.t.slice(), t1v: t || cam.t.slice() };
+  requestDraw();
+}
+function fitView(animate) {
+  const bb = sceneBBox();
+  if (!bb) return;
+  const c = K.vec.mulS(K.vec.add(bb.min, bb.max), 0.5), r = Math.max(5, K.vec.len(K.vec.sub(bb.max, bb.min)) / 2);
+  const fh = 2 * Math.atan(Math.tan(cam.fov / 2) * Math.min(1, W / Hh));
+  const d = r / Math.sin(fh / 2) * 1.08;
+  if (animate) animateTo(cam.az, cam.el, d, c); else { cam.t = c; cam.dist = d; requestDraw(); }
+}
+const VIEWS = { front: [-90, 0], back: [90, 0], left: [180, 0], right: [0, 0], top: [-90, 89.999], bottom: [-90, -89.999], iso: [-45, 35.264] };
+function setView(v) {
+  if (v === 'fit') return fitView(true);
+  if (v === 'ortho') { S.ortho = !S.ortho; $('[data-v=ortho]').classList.toggle('on', S.ortho); requestDraw(); return; }
+  const [a, e] = VIEWS[v];
+  animateTo(a * Math.PI / 180, e * Math.PI / 180);
+}
+$$('#viewPad button').forEach(b => b.onclick = () => setView(b.dataset.v));
+
+// ───────────────────────────── picking ─────────────────────────────
+function pick(x, y) {
+  if (!S.res) return null;
+  const r = rayAt(x, y);
+  let best = null;
+  for (const p of S.res.parts) {
+    const V = p.mesh.verts, T = p.mesh.tri;
+    const bb = p.props.bbox;
+    if (!rayBox(r, bb)) continue;
+    for (let t = 0; t < T.length; t += 3) {
+      const h = triHit(r, V[T[t]], V[T[t + 1]], V[T[t + 2]]);
+      if (h != null && (!best || h < best.t)) best = { t: h, part: p, tri: t / 3 };
+    }
+  }
+  if (!best) return null;
+  const p = best.part;
+  const lid = p.mesh.triLeaf[best.tri];
+  return { point: K.vec.add(r.o, K.vec.mulS(r.d, best.t)), normal: p.mesh.triN[best.tri], part: p, leaf: lid >= 0 ? S.res.leaves[lid] : null, ray: r };
+}
+function rayBox(r, bb) {
+  let t0 = -Infinity, t1 = Infinity;
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(r.d[i]) < 1e-12) { if (r.o[i] < bb.min[i] - 1e-6 || r.o[i] > bb.max[i] + 1e-6) return false; continue; }
+    let a = (bb.min[i] - r.o[i]) / r.d[i], b = (bb.max[i] - r.o[i]) / r.d[i];
+    if (a > b) [a, b] = [b, a];
+    t0 = Math.max(t0, a); t1 = Math.min(t1, b);
+  }
+  return t1 >= Math.max(t0, 0);
+}
+function triHit(r, a, b, c) {
+  const e1 = K.vec.sub(b, a), e2 = K.vec.sub(c, a), p = K.vec.cross(r.d, e2), det = K.vec.dot(e1, p);
+  if (Math.abs(det) < 1e-12) return null;
+  const inv = 1 / det, s = K.vec.sub(r.o, a), u = K.vec.dot(s, p) * inv;
+  if (u < 0 || u > 1) return null;
+  const q = K.vec.cross(s, e1), v = K.vec.dot(r.d, q) * inv;
+  if (v < 0 || u + v > 1) return null;
+  const t = K.vec.dot(e2, q) * inv;
+  return t > 1e-6 ? t : null;
+}
+function groundHit(x, y, z0) {
+  const r = rayAt(x, y);
+  if (Math.abs(r.d[2]) < 1e-9) return null;
+  const t = ((z0 || 0) - r.o[2]) / r.d[2];
+  return t > 0 ? K.vec.add(r.o, K.vec.mulS(r.d, t)) : null;
+}
+
+// ───────────────────────────── selection ─────────────────────────────
+const KIND = { fillet: 'Rundung', chamfer: 'Fase', sweep: 'Austragung entlang Pfad', box: 'Quader', cylinder: 'Zylinder', cone: 'Kegel', sphere: 'Kugel', tube: 'Rohr', extrude: 'Extrusion', revolve: 'Drehkörper', hole: 'Bohrung', thread: 'Gewindebohrung', cbore: 'Senkbohrung', screw: 'Zylinderschraube', nut: 'Sechskantmutter', washer: 'Scheibe' };
+function select(l, o) {
+  o = o || {};
+  S.sel = l || null; S.selUid = l ? l.uid : null;
+  S.selKey = l ? { kind: l.kind, part: l.part, n: S.res.leaves.filter(x => x.kind === l.kind && x.part === l.part).indexOf(l) } : null;
+  updateMarks(); renderHL();
+  if (l && !o.fromCode) scrollToPos(l.nodeS);
+  updateGhost(); renderInspector(); requestDraw();
+  emit('select', l ? { uid: l.uid, kind: l.kind } : null);
+}
+function flashCode(s, e) { marks.push({ s, e, cls: 'm-flash' }); renderHL(); setTimeout(() => { marks = marks.filter(m => m.cls !== 'm-flash'); renderHL(); }, 900); }
+
+// ───────────────────────────── overlay: gizmo, handles, tool preview ─────────────────────────────
+const NS = 'http://www.w3.org/2000/svg';
+let ovItems = [];
+function svgEl(tag, attrs) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; }
+let preview = null; // tool preview {p, n, label}
+function leafAnchor(l) { return K.M4.apply(l.M, [0, 0, 0]); }
+function drawOverlay() {
+  ov.innerHTML = '';
+  ovItems = [];
+  if (S.sel && !S.sel.edgeOp && !VIEWER && S.tab === 'model' && S.tool === 'select') {
+    const l = S.sel, A = leafAnchor(l), a = proj(A);
+    if (a[2] < 1) {
+      const axes = [[1, 0, 0, '#d64545', 'x'], [0, 1, 0, '#2f9e44', 'y'], [0, 0, 1, '#3d7bd9', 'z']];
+      for (const [x, y, z, col, name] of axes) {
+        const ppmm = pxPerMM(A, [x, y, z]);
+        const b = proj(K.vec.add(A, K.vec.mulS([x, y, z], 70 / Math.max(ppmm, 1e-6))));
+        const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
+        if (L < 12) continue;
+        const ux = dx / L, uy = dy / L;
+        const g = svgEl('g', { class: 'gz', 'data-axis': name });
+        g.append(svgEl('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: col, 'stroke-width': 3 }));
+        g.append(svgEl('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: 'transparent', 'stroke-width': 16 }));
+        g.append(svgEl('path', { d: `M${b[0] + ux * 14} ${b[1] + uy * 14} L${b[0] - uy * 6} ${b[1] + ux * 6} L${b[0] + uy * 6} ${b[1] - ux * 6}Z`, fill: col }));
+        const lab = svgEl('text', { x: b[0] + ux * 22, y: b[1] + uy * 22 + 4, 'text-anchor': 'middle' }); lab.textContent = name.toUpperCase();
+        g.append(lab);
+        ov.append(g);
+        ovItems.push({ g, kind: 'axis', dir: [x, y, z], name });
+      }
+      ov.append(svgEl('circle', { cx: a[0], cy: a[1], r: 4, fill: '#fff', stroke: '#333', 'stroke-width': 1.5 }));
+      // size handles
+      for (const h of sizeHandles(l)) {
+        const p = proj(h.p);
+        if (p[2] >= 1) continue;
+        const g = svgEl('g', { class: 'gz', 'data-h': h.arg });
+        g.append(svgEl('rect', { x: p[0] - 6, y: p[1] - 6, width: 12, height: 12, rx: 2, fill: '#fff', stroke: cssVar('--accent'), 'stroke-width': 2.5 }));
+        const tt = svgEl('title', {}); tt.textContent = h.title; g.append(tt);
+        ov.append(g);
+        ovItems.push({ g, kind: 'handle', h });
+      }
+    }
+  }
+  if (preview && preview.edge && S.tab === 'model') {
+    const P = preview.edge.e.pts.map(proj), acc = cssVar('--accent');
+    ov.append(svgEl('polyline', { points: P.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' '), fill: 'none', stroke: acc, 'stroke-width': 5, 'stroke-linecap': 'round', opacity: 0.85 }));
+    const m = proj(preview.edge.e.mid), t = svgEl('text', { x: m[0] + 12, y: m[1] - 10 }); t.textContent = preview.label; ov.append(t);
+  } else if (preview && S.tab === 'model') {
+    const p = proj(preview.p);
+    const r = preview.r ? Math.max(4, preview.r * pxPerMM(preview.p, perp(preview.n))) : 6;
+    ov.append(svgEl('circle', { cx: p[0], cy: p[1], r, fill: 'none', stroke: preview.neg ? '#e0661c' : cssVar('--accent'), 'stroke-width': 2, 'stroke-dasharray': '4 3' }));
+    ov.append(svgEl('circle', { cx: p[0], cy: p[1], r: 2.5, fill: preview.neg ? '#e0661c' : cssVar('--accent') }));
+    const t = svgEl('text', { x: p[0] + r + 8, y: p[1] - 6 }); t.textContent = preview.label; ov.append(t);
+  }
+  if (S.assistPath && S.tab === 'model') {
+    const pth = S.assistPath.path, acc = cssVar('--accent');
+    const P = pth.pts.map(proj);
+    if (P.every(p => p[2] < 1)) {
+      ov.append(svgEl('polyline', { points: P.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ') + (pth.closed ? ' ' + P[0][0] + ',' + P[0][1] : ''), fill: 'none', stroke: acc, 'stroke-width': 2.5, 'stroke-dasharray': '7 4', opacity: 0.9 }));
+      (pth.ctrl || []).forEach((c, i) => {
+        const p = proj(c), on = i === S.assistPath.active;
+        ov.append(svgEl('circle', { cx: p[0], cy: p[1], r: on ? 11 : 9, fill: on ? acc : cssVar('--panel'), stroke: acc, 'stroke-width': 2 }));
+        const t = svgEl('text', { x: p[0], y: p[1] + 4, 'text-anchor': 'middle', style: 'font-weight:700;stroke-width:0;fill:' + (on ? '#fff' : acc) }); t.textContent = i + 1; ov.append(t);
+        if (on) { const l = svgEl('text', { x: p[0] + 16, y: p[1] - 12 }); l.textContent = '(' + c.map(x => fmtDE(x, 1)).join('; ') + ')'; ov.append(l); }
+      });
+    }
+  }
+  if (dragInfo) { const t = svgEl('text', { x: dragInfo.x + 16, y: dragInfo.y + 24 }); t.textContent = dragInfo.text; ov.append(t); }
+}
+function perp(n) { return Math.abs(n[2]) < 0.9 ? K.vec.norm(K.vec.cross(n, [0, 0, 1])) : [1, 0, 0]; }
+function pxPerMM(p, dir) { const a = proj(p), b = proj(K.vec.add(p, dir)); return Math.hypot(b[0] - a[0], b[1] - a[1]); }
+function sizeHandles(l) {
+  const out = [];
+  const T = p => K.M4.apply(l.M, p), Dd = d => K.vec.norm(K.M4.applyDir(l.M, d));
+  const a = l.args;
+  if (l.kind === 'box' && !Array.isArray(a.x) && typeof a.x === 'number') {
+    const x = +a.x, y = a.y == null ? x : +a.y, z = a.z == null ? x : +a.z, c = a.center ? 0.5 : 0;
+    const o = [-c * x, -c * y, -c * z];
+    out.push({ arg: 'x', p: T([o[0] + x, o[1] + y / 2, o[2] + z / 2]), dir: Dd([1, 0, 0]), k: a.center ? 2 : 1, cur: x, title: 'Länge X ändern' });
+    out.push({ arg: 'y', p: T([o[0] + x / 2, o[1] + y, o[2] + z / 2]), dir: Dd([0, 1, 0]), k: a.center ? 2 : 1, cur: y, title: 'Breite Y ändern' });
+    out.push({ arg: 'z', p: T([o[0] + x / 2, o[1] + y / 2, o[2] + z]), dir: Dd([0, 0, 1]), k: a.center ? 2 : 1, cur: z, title: 'Höhe Z ändern' });
+  } else if (l.kind === 'cylinder' && typeof a.h === 'number') {
+    const d = a.r != null ? 2 * a.r : +a.d, h = +a.h, z0 = a.center ? -h / 2 : 0;
+    out.push({ arg: 'h', p: T([0, 0, z0 + h]), dir: Dd([0, 0, 1]), k: a.center ? 2 : 1, cur: h, title: 'Höhe ändern' });
+    if (a.r == null && typeof a.d === 'number') out.push({ arg: 'd', p: T([d / 2, 0, z0 + h / 2]), dir: Dd([1, 0, 0]), k: 0.5, cur: d, title: 'Durchmesser ändern' });
+  } else if ((l.kind === 'hole' || l.kind === 'thread' || l.kind === 'cbore') && typeof a.depth === 'number') {
+    out.push({ arg: 'depth', p: T([0, 0, -a.depth]), dir: Dd([0, 0, -1]), k: 1, cur: +a.depth, title: 'Tiefe ändern' });
+  }
+  return out;
+}
+
+// ───────────────────────────── tools ─────────────────────────────
+const ICONS = {
+  select: '<path d="M5 3l13 8-6 1.5L9 19z"/>',
+  box: '<path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/>',
+  cylinder: '<ellipse cx="12" cy="6" rx="7" ry="2.6"/><path d="M5 6v12c0 1.5 3.1 2.6 7 2.6s7-1.1 7-2.6V6"/>',
+  sphere: '<circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="8" ry="3"/>',
+  hole: '<rect x="3" y="9" width="18" height="10" rx="1"/><path d="M9 9v10M15 9v10" stroke-dasharray="2 2"/><ellipse cx="12" cy="9" rx="3" ry="1.2"/>',
+  thread: '<rect x="3" y="9" width="18" height="10" rx="1"/><path d="M9 11l6 1.5M9 13.5l6 1.5M9 16l6 1.5"/><ellipse cx="12" cy="9" rx="3" ry="1.2"/>',
+  cbore: '<path d="M3 9h5v4h2v6M21 9h-5v4h-2v6"/><path d="M3 9v10h18V9"/>',
+  screw: '<rect x="8" y="3" width="8" height="5" rx="1"/><path d="M10 8v13h4V8M10 11h4M10 14h4M10 17h4"/>',
+  nut: '<path d="M7 4h10l5 8-5 8H7l-5-8z"/><circle cx="12" cy="12" r="3.5"/>',
+  edge: '<path d="M4 20V10a6 6 0 0 1 6-6h10"/><path d="M4 20h16V4" stroke-dasharray="2 2.5"/>',
+};
+const TOOLS = [
+  ['select', 'Auswählen und verschieben (V)', 'v'], null,
+  ['box', 'Quader (B) – auf Fläche oder Boden klicken', 'b'], ['cylinder', 'Zylinder (C)', 'c'], ['sphere', 'Kugel (K)', 'k'], null,
+  ['edge', 'Kante runden oder fasen (R) – Kante anklicken', 'r'], null,
+  ['hole', 'Bohrung (H) – Durchgangsloch ISO 273', 'h'], ['thread', 'Gewindebohrung (G) – ISO 261', 'g'], ['cbore', 'Senkbohrung für ISO 4762 (DIN 974-1)', 's'], null,
+  ['screw', 'Zylinderschraube ISO 4762 als eigenes Teil', null], ['nut', 'Sechskantmutter ISO 4032 als eigenes Teil', null],
+];
+function buildTools() {
+  const t = $('#tools');
+  t.innerHTML = '';
+  for (const x of TOOLS) {
+    if (!x) { t.append(el('hr')); continue; }
+    const b = el('button', { title: x[1], 'aria-label': x[1], 'data-tool': x[0], onclick: () => setTool(x[0]) });
+    b.innerHTML = `<svg viewBox="0 0 24 24">${ICONS[x[0]]}</svg>`;
+    t.append(b);
+  }
+}
+function setTool(t) {
+  S.tool = t; preview = null;
+  $$('#tools button').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
+  renderToolOpts();
+  const hints = {
+    select: 'Klicken wählt aus · Ziehen an Pfeilen/Griffen ändert das Skript · Ziehen im Leeren dreht · Rechts/Mitte ziehen verschiebt · Rad zoomt',
+    box: 'Auf eine Fläche klicken: Quader daraufsetzen bzw. abziehen · auf den Boden klicken: neues Teil',
+    cylinder: 'Auf eine Fläche klicken: Zylinder senkrecht zur Fläche · auf den Boden: neues Teil',
+    sphere: 'Auf eine Fläche oder den Boden klicken',
+    hole: 'Auf eine ebene Fläche klicken – die Bohrung geht senkrecht hinein', edge: 'Kante anklicken – Rundung bzw. Fase wird ins Skript geschrieben (.fillet/.chamfer mit at=…)', thread: 'Auf eine ebene Fläche klicken – Gewindebohrung', cbore: 'Auf eine ebene Fläche klicken – Senkbohrung',
+    screw: 'Auf eine Fläche oder ein Loch klicken – Schraube als neues Teil', nut: 'Klicken – Mutter als neues Teil',
+  };
+  $('#hint').textContent = VIEWER ? 'Ziehen dreht · zwei Finger oder Rad zoomen · Element antippen' : (hints[t] || '');
+  requestDraw();
+}
+function renderToolOpts() {
+  const o = $('#toolOpts'), t = S.tool, T = S.topt;
+  o.innerHTML = '';
+  const sizeSel = () => { const s = el('select', { onchange: e => { T.size = e.target.value; } }); for (const k of Object.keys(K.NORM.METRIC)) s.append(el('option', k === T.size ? { selected: '' } : null, k)); s.value = T.size; return el('label', null, 'Größe', s); };
+  const num = (key, label) => el('label', null, label, el('input', { type: 'number', value: T[key], min: 0.1, step: 'any', onchange: e => { T[key] = +e.target.value; } }));
+  if (['box', 'cylinder', 'sphere'].includes(t)) {
+    const m = el('select', { onchange: e => { T.mode = e.target.value; } }, el('option', { value: 'add' }, 'hinzufügen (+)'), el('option', { value: 'cut' }, 'abziehen (−)'));
+    m.value = T.mode;
+    o.append(el('label', null, 'Modus', m));
+    if (t === 'box') o.append(num('bw', 'Kante'), num('bh', 'Höhe'));
+    if (t === 'cylinder') o.append(num('cd', 'Ø'), num('ch', 'Höhe'));
+    if (t === 'sphere') o.append(num('cd', 'Ø'));
+  }
+  if (['hole', 'thread', 'cbore', 'screw', 'nut'].includes(t)) o.append(sizeSel());
+  if (t === 'edge') {
+    const m = el('select', { onchange: e => { T.emode = e.target.value; } }, el('option', { value: 'fillet' }, 'Rundung'), el('option', { value: 'chamfer' }, 'Fase 45°'));
+    m.value = T.emode || 'fillet';
+    o.append(el('label', null, 'Art', m), el('label', null, 'Maß', el('input', { type: 'number', value: T.er || 2, min: 0.1, step: 'any', onchange: e => { T.er = +e.target.value; } })));
+  }
+  if (t === 'hole') { const f = el('select', { onchange: e => { T.fit = e.target.value; } }, el('option', null, 'fein'), el('option', null, 'mittel'), el('option', null, 'grob')); f.value = T.fit; o.append(el('label', { title: 'Durchgangsloch-Reihe nach ISO 273' }, 'Reihe', f)); }
+  if (['hole', 'thread', 'cbore'].includes(t)) o.append(el('label', { title: 'leer = durchgehend' }, 'Tiefe', el('input', { type: 'number', value: T.depth, placeholder: 'durch', min: 0.5, step: 'any', onchange: e => { T.depth = e.target.value; } })));
+  if (t === 'screw') o.append(num('sl', 'Länge'));
+  if (T.sl == null) T.sl = 20;
+}
+const snapV = v => { const s = S.snap; return Math.round(v / s) * s; };
+const axisSnap = n => { const a = n.map(Math.abs), i = a.indexOf(Math.max(...a)); if (a[i] < 0.985) return null; const v = [0, 0, 0]; v[i] = Math.sign(n[i]); return v; };
+const ROT_FOR = n => { // rotation mapping local +Z onto n
+  const k = n.join(',');
+  return { '0,0,1': null, '0,0,-1': [180, 0, 0], '1,0,0': [0, 90, 0], '-1,0,0': [0, -90, 0], '0,1,0': [-90, 0, 0], '0,-1,0': [90, 0, 0] }[k];
+};
+function toolTarget(x, y) {
+  const h = pick(x, y);
+  if (h) {
+    const n = axisSnap(h.normal);
+    if (!n) return { bad: 'Nur auf ebenen, achsparallelen Flächen (Prototyp)' };
+    const p = h.point.map((v, i) => n[i] ? +v.toFixed(4) : snapV(v));
+    return { p, n, part: h.part };
+  }
+  const g = groundHit(x, y, 0);
+  if (g) return { p: [snapV(g[0]), snapV(g[1]), 0], n: [0, 0, 1], ground: true };
+  return null;
+}
+// nearest visible edge under the pointer (screen space)
+function edgeAt(x, y) {
+  if (!S.res || S.stale) return null;
+  const hit = pick(x, y), eye = camEye();
+  const hitD = hit ? K.vec.len(K.vec.sub(hit.point, eye)) : Infinity;
+  const fwd = K.vec.norm(K.vec.sub(cam.t, eye));
+  let best = null, bd = 10;
+  S.res.parts.forEach((p, pi) => {
+    const size = K.vec.len(K.vec.sub(p.props.bbox.max, p.props.bbox.min));
+    for (const e of p.mesh.edges) {
+      const P = e.pts.map(proj);
+      for (let i = 0; i < P.length - 1; i++) {
+        const a = P[i], b = P[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy;
+        const t = L2 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / L2)) : 0;
+        const d = Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy);
+        if (d < bd) {
+          // screen-space t → world t (perspective-correct via view depth)
+          let tw = t;
+          if (!S.ortho) { const za = K.vec.dot(K.vec.sub(e.pts[i], eye), fwd), zb = K.vec.dot(K.vec.sub(e.pts[i + 1], eye), fwd); const den = (1 - t) * zb + t * za; if (den > 1e-9) tw = t * za / den; }
+          const w = K.vec.lerp(e.pts[i], e.pts[i + 1], tw);
+          if (K.vec.len(K.vec.sub(w, eye)) > hitD + size * 0.01 + 0.2) continue; // hidden behind a face
+          bd = d; best = { e, part: p, pi };
+        }
+      }
+    }
+  });
+  return best;
+}
+function toolPreview(x, y) {
+  const t = S.tool, T = S.topt;
+  if (t === 'edge') { const h = edgeAt(x, y); preview = h ? { edge: h, label: `${(T.emode || 'fillet') === 'fillet' ? 'R' : 'Fase '}${fmtDE(T.er || 2)} · Kante bei (${h.e.mid.map(v => fmtDE(v, 1)).join('; ')})` } : null; return; }
+  const tg = toolTarget(x, y);
+  if (!tg || tg.bad) { preview = null; $('#hint').textContent = tg && tg.bad || $('#hint').textContent; return; }
+  const th = K.NORM.METRIC[T.size];
+  let r = 5, label = '';
+  if (t === 'hole') { r = th.clr[['fein', 'mittel', 'grob'].indexOf(T.fit)] / 2; label = `Ø${fmtDE(r * 2)} (${T.size} ${T.fit})`; }
+  else if (t === 'thread') { r = th.d / 2; label = `${T.size} · Kernloch Ø${fmtDE(th.tap)}`; }
+  else if (t === 'cbore') { r = th.cb.d / 2; label = `${T.size} · Senkung Ø${fmtDE(th.cb.d)}`; }
+  else if (t === 'cylinder' || t === 'sphere') { r = T.cd / 2; label = `Ø${fmtDE(T.cd)}`; }
+  else if (t === 'box') { r = T.bw / 2; label = `${fmtDE(T.bw)} × ${fmtDE(T.bw)} × ${fmtDE(T.bh)}`; }
+  else if (t === 'screw') { r = th.shcs.dk / 2; label = `ISO 4762 ${T.size} × ${T.sl}`; }
+  else if (t === 'nut') { r = th.nut.s / 2; label = `ISO 4032 ${T.size}`; }
+  if ((t === 'hole' || t === 'thread' || t === 'cbore') && tg.ground) { preview = null; return; }
+  preview = { p: tg.p, n: tg.n, r, label: label + `  ·  x ${fmtDE(tg.p[0])}  y ${fmtDE(tg.p[1])}  z ${fmtDE(tg.p[2])}`, neg: ['hole', 'thread', 'cbore'].includes(t) || T.mode === 'cut' };
+}
+function nextPartName(base) { const names = new Set(S.res.parts.map(p => p.name)); let i = 1; while (names.has(`${base} ${i}`)) i++; return `${base} ${i}`; }
+function toolClick(x, y) {
+  const t = S.tool, T = S.topt;
+  if (t === 'edge') {
+    const h = edgeAt(x, y);
+    if (!h) return toast('Keine Kante getroffen – näher an eine Kante klicken');
+    const ed = K.edgeOpEdit(S.res, h.part, T.emode || 'fillet', T.er || 2, h.e.mid);
+    S.pendingSelectEnd = ed.callEnd;
+    applyEdits(ed.edits, { now: true });
+    toast('Ins Skript eingefügt: ' + (T.emode === 'chamfer' ? 'Fase' : 'Rundung'));
+    return;
+  }
+  const tg = toolTarget(x, y);
+  if (!tg) return;
+  if (tg.bad) return toast(tg.bad);
+  const f = v => fmt(v, 3);
+  const rot = ROT_FOR(tg.n);
+  const rotTxt = rot ? `.rot(${rot.join(', ')})` : '';
+  const at = p => `.at(${f(p[0])}, ${f(p[1])}, ${f(p[2])})`;
+  const depth = T.depth !== '' && +T.depth > 0 ? `, depth=${f(+T.depth)}` : '';
+  let call = null, op = null, newPart = null;
+  if (t === 'hole' || t === 'thread' || t === 'cbore') {
+    if (tg.ground) return toast('Bohrungen gehören auf ein Teil – auf eine Fläche klicken');
+    call = t === 'hole' ? `hole(${T.size}${T.fit !== 'mittel' ? `, fit="${T.fit}"` : ''}${depth})` : `${t}(${T.size}${depth})`;
+    call += rotTxt + at(tg.p); op = '-';
+  } else if (t === 'box') {
+    const s = [T.bw, T.bw, T.bh];
+    const sz = tg.n.map((v, i) => v ? s[2] : (i === 0 ? s[0] : s[1]));
+    // place so the box sits on (or cuts into) the face, centred on the click
+    const sign = T.mode === 'cut' && !tg.ground ? -1 : 1;
+    const c = tg.p.map((v, i) => v + tg.n[i] * sign * sz[i] / 2);
+    const corner = c.map((v, i) => v - sz[i] / 2);
+    call = `box(${f(sz[0])}, ${f(sz[1])}, ${f(sz[2])})` + at(corner);
+    op = sign < 0 ? '-' : '+';
+  } else if (t === 'cylinder') {
+    const sign = T.mode === 'cut' && !tg.ground ? -1 : 1;
+    const n = sign < 0 ? tg.n.map(v => -v) : tg.n;
+    const r2 = ROT_FOR(n);
+    call = `cylinder(d=${f(T.cd)}, h=${f(T.ch)})` + (r2 ? `.rot(${r2.join(', ')})` : '') + at(tg.p);
+    op = sign < 0 ? '-' : '+';
+  } else if (t === 'sphere') {
+    const sign = T.mode === 'cut' && !tg.ground ? -1 : 1;
+    const c = tg.p.map((v, i) => v + tg.n[i] * (tg.ground ? T.cd / 2 : 0));
+    call = `sphere(d=${f(T.cd)})` + at(c); op = sign < 0 ? '-' : '+';
+  } else if (t === 'screw' || t === 'nut') {
+    const th = K.NORM.METRIC[T.size];
+    call = (t === 'screw' ? `screw(${T.size}, l=${f(T.sl || 20)})` : `nut(${T.size})`) + rotTxt + at(tg.p);
+    newPart = t === 'screw' ? nextPartName('Schraube') : nextPartName('Mutter');
+  }
+  if (!call) return;
+  const src = ta.value;
+  if (newPart || tg.ground || op === null) {
+    const name = newPart || nextPartName('Teil');
+    const pre = src.endsWith('\n') ? '' : '\n';
+    const text = `${pre}part "${name}" = ${call}${newPart ? '.material("8.8")' : ''}\n`;
+    S.pendingSelectAt = src.length + pre.length + `part "${name}" = `.length;
+    setSource(src + text, {});
+  } else {
+    const part = tg.part;
+    const ins = `\n  ${op} ${call}`;
+    S.pendingSelectAt = part.stmt.e + ins.indexOf(call);
+    applyEdits([{ s: part.stmt.e, e: part.stmt.e, text: ins }], { now: true });
+  }
+  toast('Ins Skript eingefügt');
+}
+
+// ───────────────────────────── pointer interaction ─────────────────────────────
+const pointers = new Map();
+let drag = null, dragInfo = null, downAt = null;
+function local(e) { const r = wrap.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+wrap.addEventListener('contextmenu', e => e.preventDefault());
+wrap.addEventListener('pointerdown', e => {
+  if (e.target.closest('#tools, #viewPad')) return;
+  const [x, y] = local(e);
+  wrap.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, { x, y });
+  closeRadial();
+  if (pointers.size === 2) { drag = { kind: 'pinch', ...pinchState() }; return; }
+  downAt = { x, y, t: Date.now(), button: e.button, moved: false };
+  const gz = e.target.closest && e.target.closest('.gz');
+  if (gz && S.sel) {
+    const item = ovItems.find(i => i.g === gz);
+    if (item) {
+      const l = S.sel;
+      const startRes = S.res, startSrc = ta.value;
+      if (item.kind === 'axis') {
+        const A = leafAnchor(l), a = proj(A), b = proj(K.vec.add(A, item.dir));
+        const sd = [b[0] - a[0], b[1] - a[1]], ppmm = Math.hypot(sd[0], sd[1]);
+        drag = { kind: 'axis', l, startRes, startSrc, x0: x, y0: y, sd: [sd[0] / ppmm, sd[1] / ppmm], ppmm, dir: item.dir, last: null };
+      } else {
+        const h = item.h, a = proj(h.p), b = proj(K.vec.add(h.p, h.dir));
+        const sd = [b[0] - a[0], b[1] - a[1]], ppmm = Math.hypot(sd[0], sd[1]);
+        drag = { kind: 'handle', l, h, startRes, startSrc, x0: x, y0: y, sd: [sd[0] / ppmm, sd[1] / ppmm], ppmm, last: null };
+      }
+      return;
+    }
+  }
+  if (e.button === 1 || e.button === 2 || (e.button === 0 && e.shiftKey)) { drag = { kind: 'pan', x0: x, y0: y, t0: cam.t.slice() }; return; }
+  if (S.tool === 'select' && e.button === 0) {
+    const h = pick(x, y);
+    if (h && h.leaf && S.sel && h.leaf.uid === S.sel.uid) {
+      // drag the selected element on the plane facing the camera most
+      const A = leafAnchor(S.sel);
+      const vd = K.vec.norm(K.vec.sub(cam.t, camEye()));
+      const ax = vd.map(Math.abs); const i = ax.indexOf(Math.max(...ax)); const n = [0, 0, 0]; n[i] = 1;
+      drag = { kind: 'plane', l: S.sel, startRes: S.res, startSrc: ta.value, n, A, p0: h.point, x0: x, y0: y, armed: true };
+      return;
+    }
+  }
+  drag = { kind: 'orbit', x0: x, y0: y, az0: cam.az, el0: cam.el };
+});
+function pinchState() { const [a, b] = [...pointers.values()]; return { d0: Math.hypot(a.x - b.x, a.y - b.y), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, dist0: cam.dist, t0: cam.t.slice() }; }
+function rightVec() { return [Math.sin(cam.az), -Math.cos(cam.az), 0]; }
+function upVec() { const e = K.vec.norm(K.vec.sub(camEye(), cam.t)); return K.vec.norm(K.vec.cross(e, rightVec())); }
+function panBy(dx, dy, t0) {
+  const scale = 2 * cam.dist * Math.tan(cam.fov / 2) / Hh;
+  const r = rightVec(), u = upVec();
+  cam.t = K.vec.add(t0, K.vec.add(K.vec.mulS(r, -dx * scale), K.vec.mulS(u, dy * scale)));
+}
+wrap.addEventListener('pointermove', e => {
+  const [x, y] = local(e);
+  if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x, y });
+  if (downAt && Math.hypot(x - downAt.x, y - downAt.y) > 4) downAt.moved = true;
+  if (!drag) { hoverAt(x, y); return; }
+  if (drag.kind === 'pinch' && pointers.size === 2) {
+    const s = pinchState();
+    cam.dist = Math.max(1, drag.dist0 * drag.d0 / Math.max(10, s.d0));
+    panBy(s.cx - drag.cx, s.cy - drag.cy, drag.t0);
+    requestDraw(); return;
+  }
+  if (drag.kind === 'orbit') {
+    cam.az = drag.az0 - (x - drag.x0) * 0.008; cam.el = Math.max(-1.5707, Math.min(1.5707, drag.el0 + (y - drag.y0) * 0.008));
+    cam.anim = null; requestDraw(); return;
+  }
+  if (drag.kind === 'pan') { panBy(x - drag.x0, y - drag.y0, drag.t0); requestDraw(); return; }
+  if (drag.kind === 'axis' || drag.kind === 'handle') {
+    const along = ((x - drag.x0) * drag.sd[0] + (y - drag.y0) * drag.sd[1]) / drag.ppmm;
+    const step = e.shiftKey ? S.snap / 10 : S.snap;
+    let d = Math.round(along / step) * step;
+    if (drag.kind === 'axis') {
+      if (d === drag.last) return; drag.last = d;
+      const ed = K.moveLeafEdit(drag.startRes, drag.l, K.vec.mulS(drag.dir, d));
+      liveEdit(drag.startSrc, ed.edits);
+      dragInfo = { x, y, text: `Δ${drag.dir[0] ? 'x' : drag.dir[1] ? 'y' : 'z'} = ${fmtDE(d)} mm` + (ed.note ? ' · ' + ed.note : '') };
+    } else {
+      const h = drag.h;
+      let nv = Math.max(step, h.cur + d * h.k * (h.k === 0.5 ? 4 : 1));
+      if (h.k === 0.5) nv = Math.max(step, h.cur + d * 2);
+      nv = Math.round(nv / step) * step;
+      if (nv === drag.last) return; drag.last = nv;
+      const ed = K.setArgEdit(drag.startRes, drag.l, h.arg, nv);
+      liveEdit(drag.startSrc, ed.edits);
+      dragInfo = { x, y, text: `${h.title.replace(' ändern', '')}: ${fmtDE(nv)} mm` + (ed.note ? ' · ' + ed.note : '') };
+    }
+    return;
+  }
+  if (drag.kind === 'plane') {
+    if (drag.armed && Math.hypot(x - drag.x0, y - drag.y0) < 5) return;
+    drag.armed = false;
+    const r = rayAt(x, y), n = drag.n;
+    const den = K.vec.dot(r.d, n);
+    if (Math.abs(den) < 1e-6) return;
+    const t = K.vec.dot(K.vec.sub(drag.p0, r.o), n) / den;
+    const p = K.vec.add(r.o, K.vec.mulS(r.d, t));
+    const step = e.shiftKey ? S.snap / 10 : S.snap;
+    const dv = K.vec.sub(p, drag.p0).map((v, i) => n[i] ? 0 : Math.round(v / step) * step);
+    const key = dv.join(',');
+    if (key === drag.last) return; drag.last = key;
+    const ed = K.moveLeafEdit(drag.startRes, drag.l, dv);
+    liveEdit(drag.startSrc, ed.edits);
+    dragInfo = { x, y, text: `Δ ${fmtDE(dv[0])} / ${fmtDE(dv[1])} / ${fmtDE(dv[2])} mm` + (ed.note ? ' · ' + ed.note : '') };
+  }
+});
+function liveEdit(base, edits) {
+  const out = K.applyEdits(base, edits);
+  if (out === ta.value) return;
+  setSource(out, { commit: false, live: true });
+}
+function endDrag(e) {
+  const [x, y] = local(e);
+  pointers.delete(e.pointerId);
+  const d = drag;
+  if (d && (d.kind === 'axis' || d.kind === 'handle' || d.kind === 'plane')) {
+    if (ta.value !== d.startSrc) { hPush(ta.value, [ta.selectionStart, ta.selectionEnd], false); scheduleEval(0); }
+  }
+  if (d && d.kind === 'pinch') { drag = null; downAt = null; return; }
+  drag = null; dragInfo = null;
+  if (downAt && !downAt.moved) {
+    if (downAt.button === 2) openRadial(e.clientX, e.clientY);
+    else if (downAt.button === 0) {
+      if (Date.now() - downAt.t > 550 && e.pointerType === 'touch') openRadial(e.clientX, e.clientY);
+      else if (S.tool === 'select') { const h = pick(x, y); select(h && h.leaf ? h.leaf : null); }
+      else toolClick(x, y);
+    }
+  }
+  downAt = null;
+  requestDraw();
+}
+wrap.addEventListener('pointerup', endDrag);
+wrap.addEventListener('pointercancel', e => { pointers.delete(e.pointerId); drag = null; dragInfo = null; downAt = null; });
+let hoverRaf = 0;
+function hoverAt(x, y) {
+  if (hoverRaf) return;
+  hoverRaf = requestAnimationFrame(() => {
+    hoverRaf = 0;
+    if (S.tool === 'select') {
+      const h = pick(x, y);
+      const l = h && h.leaf || null;
+      if ((l && l.uid) !== (S.hover && S.hover.uid)) { S.hover = l; updateMarks(); renderHL(); requestDraw(); }
+      wrap.style.cursor = l ? 'pointer' : 'default';
+    } else { toolPreview(x, y); wrap.style.cursor = 'crosshair'; requestDraw(); }
+  });
+}
+wrap.addEventListener('pointerleave', () => { if (S.hover) { S.hover = null; updateMarks(); renderHL(); } preview = null; requestDraw(); });
+wrap.addEventListener('wheel', e => {
+  e.preventDefault();
+  const [x, y] = local(e);
+  const f = Math.exp(e.deltaY * (e.deltaMode ? 0.05 : 0.0015));
+  const h = pick(x, y);
+  const target = h ? h.point : null;
+  const nd = Math.max(1, Math.min(1e5, cam.dist * f));
+  if (target) cam.t = K.vec.add(target, K.vec.mulS(K.vec.sub(cam.t, target), nd / cam.dist));
+  cam.dist = nd; cam.anim = null;
+  requestDraw();
+}, { passive: false });
+
+// radial menu (right click, long press)
+let radial = null;
+function openRadial(cx, cy) {
+  closeRadial();
+  if (VIEWER) return;
+  const items = [
+    ['Auswahl', () => setTool('select')], ['Quader', () => setTool('box')], ['Zylinder', () => setTool('cylinder')], ['Bohrung', () => setTool('hole')],
+    ['Gewinde', () => setTool('thread')], ['Einpassen', () => fitView(true)], ['Rückgängig', undo], ['Wieder­holen', redo],
+  ];
+  if (S.sel) items.splice(4, 0, ['Löschen', deleteSel]);
+  radial = el('div', { class: 'radial' });
+  radial.style.left = cx + 'px'; radial.style.top = cy + 'px';
+  items.forEach(([label, fn], i) => {
+    const a = -Math.PI / 2 + i / items.length * Math.PI * 2, r = 78;
+    const b = el('button', { onclick: () => { closeRadial(); fn(); } }, label);
+    b.style.left = Math.cos(a) * r + 'px'; b.style.top = Math.sin(a) * r + 'px';
+    radial.append(b);
+  });
+  document.body.append(radial);
+  setTimeout(() => document.addEventListener('pointerdown', radialAway, { once: true }), 0);
+}
+function radialAway(e) { if (radial && !radial.contains(e.target)) closeRadial(); else if (radial) document.addEventListener('pointerdown', radialAway, { once: true }); }
+function closeRadial() { if (radial) { radial.remove(); radial = null; } }
+
+// ───────────────────────────── inspector ─────────────────────────────
+const ARGS = {
+  box: [['x', 'Länge X'], ['y', 'Breite Y'], ['z', 'Höhe Z'], ['chamfer', 'Fase']],
+  cylinder: [['d', 'Ø'], ['h', 'Höhe']], cone: [['d1', 'Ø unten'], ['d2', 'Ø oben'], ['h', 'Höhe']], sphere: [['d', 'Ø']], tube: [['d', 'Ø außen'], ['di', 'Ø innen'], ['h', 'Höhe']],
+  hole: [['size', 'Größe'], ['fit', 'Reihe'], ['depth', 'Tiefe'], ['chamfer', 'Fase']], thread: [['size', 'Größe'], ['depth', 'Gewindetiefe']],
+  fillet: [['r', 'Radius']], chamfer: [['r', 'Fasenlänge']], cbore: [['size', 'Größe'], ['depth', 'Tiefe']],
+  screw: [['size', 'Größe'], ['l', 'Länge']], nut: [['size', 'Größe']], washer: [['size', 'Größe']],
+};
+function commitEdit(ed, msg) {
+  if (!ed) return toast('Das geht hier nicht automatisch – bitte im Skript ändern');
+  if (ed.note) toast(ed.note); else if (msg) toast(msg);
+  applyEdits(ed.edits, { now: true });
+}
+function renderInspector() {
+  const r = S.res;
+  const sSel = $('#sSel'), sPart = $('#sPart'), sP = $('#sParams'), sDoc = $('#sDoc');
+  if (!r) return;
+  const focusId = document.activeElement && document.activeElement.closest('#insp') ? document.activeElement.id : null;
+  if (focusId && S.inspLock) return;
+  // selection
+  sSel.innerHTML = '';
+  const l = S.sel;
+  if (!l) {
+    sSel.append(el('h3', null, 'Auswahl'), el('div', { class: 'muted' }, VIEWER ? 'Element anklicken für Details.' : 'Element im 3D-Fenster anklicken oder den Cursor im Skript auf einen Aufruf setzen.'));
+  } else {
+    const head = el('h3', null, KIND[l.kind] || l.kind, el('span', { class: 'sp' }), el('span', { class: 'tag' + (l.sign < 0 ? ' neg' : '') }, l.sign < 0 ? 'abgezogen' : 'Material'));
+    sSel.append(head);
+    const f = K.leafFeature(l);
+    const info = el('div', { class: 'kv' });
+    const kv = (k, v) => info.append(el('span', { class: 'k' }, k), el('span', { class: 'v' }, v));
+    if (l.norm) kv('Norm', l.norm.std);
+    if (f && f.hole) {
+      kv('Ø Bohrung', fmtDE(f.d) + (f.tol ? ' ' + f.tol.code : ''));
+      if (f.tol) kv('Grenzmaße', `${f.tol.hi >= 0 ? '+' : ''}${fmtDE(f.tol.hi, 3)} / ${f.tol.lo >= 0 ? '+' : ''}${fmtDE(f.tol.lo, 3)}`);
+      if (f.stdLabel) kv('Durchgangsloch', 'ISO 273 ' + f.stdLabel.split(' ').slice(1).join(' '));
+      if (f.thread) { kv('Gewinde', `${f.thread.name} × ${fmtDE(f.thread.P)} (ISO 261)`); kv('Kernloch', 'Ø' + fmtDE(f.d)); }
+      if (f.cbore) kv('Senkung', `Ø${fmtDE(f.cbore.d)} × ${fmtDE(f.cbore.t)} (DIN 974-1)`);
+      kv('Tiefe', f.through ? 'durchgehend' : fmtDE(f.z1 - f.z0) + (f.tip ? ' + Bohrspitze 118°' : ''));
+    } else if (f && f.tol) { kv('Passung', `Ø${fmtDE(f.d)} ${f.tol.code}`); kv('Grenzmaße', `${fmtDE(f.tol.hi, 3)} / ${fmtDE(f.tol.lo, 3)}`); }
+    if (l.norm) kv('Bezeichnung', ''), info.append(el('div', { style: 'grid-column:1/3;font-size:12px' }, l.norm.designation));
+    if (info.childElementCount) sSel.append(info);
+    if (l.norm && l.norm.verify || (f && (f.thread || f.cbore || f.stdLabel))) sSel.append(el('div', { class: 'verify mt6' }, '⚠ Normwerte aus Sekundärquellen – vor Fertigung gegen die Norm prüfen.'));
+    // argument fields
+    const fl = el('div', { class: 'fields mt6' });
+    for (const [name, label] of (ARGS[l.kind] || [])) {
+      const cur = l.args[name];
+      let input;
+      if (name === 'size' && (cur == null || typeof cur === 'object' || typeof cur === 'string')) {
+        input = el('select', { id: 'ia_' + name });
+        for (const k of Object.keys(K.NORM.METRIC)) input.append(el('option', null, k));
+        if (l.kind === 'hole') input.append(el('option', { value: '' }, 'Ø frei …'));
+        input.value = cur && cur.name ? cur.name : '';
+        input.onchange = () => { if (!input.value) return commitEdit(K.setArgEdit(S.res, S.sel, 'size', 6.6, {})); commitEdit(K.setArgEdit(S.res, S.sel, 'size', input.value, { raw: true })); };
+      } else if (name === 'fit') {
+        input = el('select', { id: 'ia_fit' }, el('option', null, 'fein'), el('option', null, 'mittel'), el('option', null, 'grob'));
+        input.value = cur || 'mittel';
+        input.onchange = () => commitEdit(K.setArgEdit(S.res, S.sel, 'fit', input.value));
+      } else {
+        const v = cur == null ? '' : +cur;
+        input = el('input', { id: 'ia_' + name, type: 'number', step: 'any', value: v === '' ? '' : fmt(v, 3), placeholder: name === 'depth' ? 'durch' : name === 'chamfer' ? '0' : '' });
+        input.onchange = () => {
+          const val = input.value.trim();
+          if (val === '' && l.argNodes[name]) return commitEdit(removeArgEdit(S.sel, name));
+          if (val === '' || !isFinite(+val)) return;
+          commitEdit(K.setArgEdit(S.res, S.sel, name, +val));
+        };
+      }
+      fl.append(el('label', { for: input.id }, label), input);
+    }
+    if (l.edgeOp) {
+      sSel.append(fl);
+      const eo = l.edgeOp;
+      sSel.append(el('div', { class: 'muted mt6' }, `${eo.n} Kante${eo.n === 1 ? '' : 'n'} · ` + (eo.at ? `durch (${eo.at.map(v => fmtDE(v, 1)).join('; ')})` : eo.sels.length ? 'Auswahl ' + eo.sels.join(', ') : 'alle Kanten')));
+      const s0 = l.node.fn.nameS - 1;
+      sSel.append(el('div', { class: 'row mt6' },
+        el('button', { onclick: () => { ta.focus(); ta.setSelectionRange(s0, l.nodeE); scrollToPos(s0); flashCode(s0, l.nodeE); } }, 'Im Skript zeigen'),
+        el('button', { onclick: deleteSel }, 'Entfernen'), el('span', { class: 'muted' }, 'Zeile ' + lineOf(S.src, s0))));
+      return renderInspectorRest(r, l, sPart, sP, sDoc, focusId);
+    }
+    // position from innermost .at()
+    const at = l.chain.find(c => c.op === 'at');
+    const pos = at ? at.args : [0, 0, 0];
+    ['x', 'y', 'z'].forEach((ax, i) => {
+      const input = el('input', { id: 'ip_' + ax, type: 'number', step: 'any', value: fmt(pos[i], 3) });
+      input.onchange = () => {
+        if (!isFinite(+input.value)) return;
+        const d = [0, 0, 0]; d[i] = +input.value - pos[i];
+        // position fields are in the .at() frame: convert to world for moveLeafEdit
+        let outer = K.M4.ident(); const ci = l.chain.indexOf(at);
+        for (let k = ci + 1; ci >= 0 && k < l.chain.length; k++) outer = K.M4.mul(l.chain[k].m, outer);
+        if (ci < 0) for (const c of l.chain) outer = K.M4.mul(c.m, outer);
+        commitEdit(K.moveLeafEdit(S.res, S.sel, K.M4.applyDir(outer, d)));
+      };
+      fl.append(el('label', { for: input.id }, 'Position ' + ax.toUpperCase()), input);
+    });
+    sSel.append(fl);
+    // rotation (first .rot of the element) with optional pivot; edits go through K.rotLeafEdit
+    const rot = l.chain.find(c => c.op === 'rot');
+    const ang = rot ? rot.args.slice() : [0, 0, 0];
+    const fr2 = el('div', { class: 'fields mt6' });
+    ['x', 'y', 'z'].forEach((ax, i) => {
+      const input = el('input', { id: 'ir_' + ax, type: 'number', step: 'any', value: fmt(ang[i], 3) });
+      input.onchange = () => { if (!isFinite(+input.value)) return; const v = ang.slice(); v[i] = +input.value; commitEdit(K.rotLeafEdit(S.res, S.sel, v, undefined)); };
+      fr2.append(el('label', { for: input.id }, 'Drehung ' + ax.toUpperCase() + '°'), input);
+    });
+    const pvTxt = rot && rot.pivot ? rot.pivot.map(v => fmt(v, 3)).join('; ') : '';
+    const piv = el('input', { id: 'ir_pivot', type: 'text', value: pvTxt, placeholder: 'Ursprung', title: 'Drehpunkt x; y; z – leer = Ursprung. Gilt im Koordinatensystem, in dem .rot steht.' });
+    piv.onchange = () => {
+      const t = piv.value.trim();
+      if (!t) return commitEdit(K.rotLeafEdit(S.res, S.sel, ang, null));
+      const v = t.split(/[;\s]+/).map(x => +x.replace(',', '.'));
+      if (v.length < 2 || v.length > 3 || v.some(x => !isFinite(x))) return toast('Drehpunkt als „x; y; z“ eingeben, z. B. 40; 20; 0');
+      if (v.length === 2) v.push(0);
+      commitEdit(K.rotLeafEdit(S.res, S.sel, ang, v));
+    };
+    fr2.append(el('label', { for: piv.id }, 'Drehpunkt'), piv);
+    sSel.append(fr2);
+    const fr = l.chain.find(c => c.op === 'from');
+    if (fr) { const fa = fr.node.args[0]; const local = !at || l.chain.indexOf(at) < l.chain.indexOf(fr); sSel.append(el('div', { class: 'muted mt6' }, `Lage relativ zu ${fa ? S.src.slice(fa.s, fa.e) : '?'} (.from)` + (local ? ' – Position in dessen Koordinaten' : ''))); }
+    sSel.append(el('div', { class: 'row mt6' },
+      el('button', { onclick: () => { ta.focus(); ta.setSelectionRange(l.nodeS, l.nodeE); scrollToPos(l.nodeS); flashCode(l.nodeS, l.nodeE); } }, 'Im Skript zeigen'),
+      el('button', { onclick: deleteSel }, 'Löschen'),
+      el('span', { class: 'muted' }, 'Zeile ' + lineOf(S.src, l.nodeS))));
+  }
+  renderInspectorRest(r, l, sPart, sP, sDoc, focusId);
+}
+function renderInspectorRest(r, l, sPart, sP, sDoc, focusId) {
+  // part
+  sPart.innerHTML = '';
+  const part = l ? r.parts[l.part] : r.parts.length === 1 ? r.parts[0] : null;
+  if (part) {
+    const pr = part.props;
+    sPart.append(el('h3', null, 'Teil', el('span', { class: 'sp' }), el('span', { class: 'tag' }, part.name)));
+    const fl = el('div', { class: 'fields' });
+    const ms = el('select', { id: 'ipMat' }, el('option', { value: '' }, '– kein –'));
+    for (const [k, v] of Object.entries(K.NORM.MATERIALS)) ms.append(el('option', { value: k }, v.label));
+    ms.value = part.material || '';
+    ms.onchange = () => { if (ms.value) commitEdit(K.setMaterialEdit(S.res, part, ms.value)); };
+    fl.append(el('label', { for: 'ipMat' }, 'Werkstoff'), ms);
+    if (part.stmt.k === 'part') {
+      const nm = el('input', { id: 'ipName', type: 'text', value: part.name });
+      nm.onchange = () => { const n = part.stmt.nameNode; commitEdit({ edits: [{ s: n.s, e: n.e, text: JSON.stringify(nm.value) }] }); };
+      fl.append(el('label', { for: 'ipName' }, 'Name'), nm);
+    }
+    sPart.append(fl);
+    const kv = el('div', { class: 'kv mt6' });
+    const row = (k, v) => kv.append(el('span', { class: 'k' }, k), el('span', { class: 'v' }, v));
+    const sz = pr.bbox.max.map((v, i) => v - pr.bbox.min[i]);
+    row('Abmessungen', sz.map(v => fmtDE(v, 1)).join(' × ') + ' mm');
+    row('Volumen', fmtDE(pr.volume / 1000, 2) + ' cm³');
+    row('Oberfläche', fmtDE(pr.area / 100, 1) + ' cm²');
+    row('Masse', pr.mass != null ? (pr.mass >= 1000 ? fmtDE(pr.mass / 1000, 3) + ' kg' : fmtDE(pr.mass, 1) + ' g') : '– (Werkstoff wählen)');
+    row('Schwerpunkt', pr.com.map(v => fmtDE(v, 1)).join(' / '));
+    row('Geometrie', 'exakt (B-Rep), ' + (pr.valid ? 'gültig' : 'ungültig'));
+    row('Anzeige', `${pr.tris.toLocaleString('de-DE')} Dreiecke`);
+    sPart.append(kv);
+  } else sPart.append(el('h3', null, 'Teile'), el('div', { class: 'muted' }, r.parts.map(p => p.name).join(', ') || 'Keine Teile'));
+  // parameters
+  sP.innerHTML = '';
+  sP.append(el('h3', null, 'Parameter'));
+  if (!r.params.length) sP.append(el('div', { class: 'muted' }, 'Keine. Im Skript z. B. param L = 80 in 10..200 # Länge'));
+  for (const p of r.params) {
+    if (!p.isNum) { sP.append(el('div', { class: 'param' }, el('div', { class: 'pl' }, el('span', null, p.label || p.name), el('span', null, p.name + ' = ' + (p.value && p.value.name || String(p.value)))))); continue; }
+    const v = +p.value;
+    const box = el('div', { class: 'param' });
+    box.append(el('div', { class: 'pl' }, el('span', null, p.label || p.name), el('span', null, p.name + (p.value && p.value.code ? ' ' + p.value.code : ''))));
+    const editable = p.node.k === 'num' || (p.node.k === 'call' && p.node.args[0] && p.node.args[0].v.k === 'num');
+    const target = p.node.k === 'num' ? p.node : p.node.k === 'call' ? p.node.args[0].v : null;
+    const setVal = (nv, live) => {
+      if (!target) return;
+      const ed = K.numericEdit(S.res, target, nv - (target.v), target.v);
+      if (live) liveEdit(S.src, ed.edits); else applyEdits(ed.edits, { now: true });
+    };
+    const rng = p.range || [Math.min(v, 0), Math.max(v * 2, 1)];
+    const slider = el('input', { type: 'range', min: rng[0], max: rng[1], step: (rng[1] - rng[0]) > 50 ? 1 : 0.1, value: v, disabled: editable ? null : '' });
+    const nin = el('input', { type: 'number', step: 'any', value: fmt(v, 3), disabled: editable ? null : '' });
+    let sliding = false, base = null;
+    slider.oninput = () => { if (!sliding) { sliding = true; base = S.src; S.inspLock = true; } const ed = K.numericEdit(S.res, target, +slider.value - target.v, target.v); liveEdit(S.src, ed.edits); nin.value = slider.value; };
+    slider.onchange = () => { sliding = false; S.inspLock = false; hPush(ta.value, [ta.selectionStart, ta.selectionEnd], false); scheduleEval(0); };
+    nin.onchange = () => { if (isFinite(+nin.value)) setVal(+nin.value, false); };
+    box.append(slider, nin);
+    sP.append(box);
+  }
+  // document
+  sDoc.innerHTML = '';
+  sDoc.append(el('h3', null, 'Schriftfeld (ISO 7200)'));
+  const fd = el('div', { class: 'fields' });
+  const META = [['titel', 'Titel'], ['sachnummer', 'Sachnummer'], ['ersteller', 'Erstellt durch'], ['genehmigt', 'Genehmigt von'], ['firma', 'Abteilung/Firma'], ['status', 'Status']];
+  for (const [k, label] of META) {
+    const i = el('input', { id: 'im_' + k, type: 'text', value: r.meta[k] || '' });
+    i.onchange = () => commitEdit(K.setMetaEdit(S.res, k, i.value));
+    fd.append(el('label', { for: i.id }, label), i);
+  }
+  const tol = el('select', { id: 'im_tol' }); for (const c of ['f', 'm', 'c', 'v']) tol.append(el('option', { value: 'ISO 2768-' + c }, 'ISO 2768-' + c));
+  tol.value = r.meta.toleranz || 'ISO 2768-m';
+  tol.onchange = () => commitEdit(K.setMetaEdit(S.res, 'toleranz', tol.value));
+  fd.append(el('label', { for: 'im_tol' }, 'Allgemeintol.'), tol);
+  sDoc.append(fd);
+  if (focusId) { const f = document.getElementById(focusId); if (f) f.focus(); }
+}
+function removeArgEdit(l, name) {
+  const a = l.argNodes[name]; if (!a) return null;
+  const call = l.node, i = call.args.indexOf(a);
+  if (i < 0) { const j = call.args.findIndex(x => x.s === a.s); if (j < 0) return null; }
+  const idx = call.args.findIndex(x => x.s === a.s);
+  const s = idx > 0 ? call.args[idx - 1].e : call.lp + 1;
+  const e = idx > 0 ? a.e : (call.args[idx + 1] ? call.args[idx + 1].s : a.e);
+  return { edits: [{ s, e, text: '' }] };
+}
+function deleteSel() {
+  if (!S.sel) return;
+  const ed = K.deleteLeafEdit(S.res, S.sel);
+  if (!ed) return toast('Nicht automatisch löschbar – bitte im Skript entfernen');
+  S.sel = null; S.selUid = null;
+  commitEdit(ed, 'Gelöscht');
+}
+
+// ───────────────────────────── drawing tab ─────────────────────────────
+let drawTimer = 0, lastDrawing = null, paperZoom = 1;
+function scheduleDrawing() { clearTimeout(drawTimer); drawTimer = setTimeout(renderDrawing, 250); }
+function drawOpts() { return { sheet: $('#dSheet').value, scale: $('#dScale').value, hidden: $('#dHidden').checked, iso: $('#dIso').checked, dims: $('#dDims').checked }; }
+// ── drawing computation: hidden-line removal runs in a worker (own OCCT instance), results are cached
+const HLR_CACHE = new Map();
+const OCCW = { ready: null, seq: 0, pending: new Map(), failed: false };
+function occWorker() {
+  if (OCCW.ready) return OCCW.ready;
+  OCCW.ready = new Promise((resolve, reject) => {
+    const info = window.__pw3dOcc;
+    if (!info || typeof Worker === 'undefined') return reject(new Error('kein Worker'));
+    let w;
+    try { w = new Worker(new URL('occ-worker.js', location.href), { type: 'module' }); } catch (e) { return reject(e); }
+    const to = setTimeout(() => reject(new Error('Worker antwortet nicht')), 60000);
+    w.onerror = e => { clearTimeout(to); reject(new Error(e.message || 'Worker-Fehler')); };
+    w.onmessage = ev => {
+      const m = ev.data;
+      if (m.type === 'ready') { clearTimeout(to); resolve(w); return; }
+      if (m.type === 'error' && m.id == null) { clearTimeout(to); reject(new Error(m.msg)); return; }
+      const p = OCCW.pending.get(m.id); if (!p) return;
+      OCCW.pending.delete(m.id);
+      if (m.type === 'error') p.reject(new Error(m.msg)); else p.resolve(m.results);
+    };
+    w.postMessage({ type: 'init', occUrl: info.occUrl, kernelUrl: new URL('kernel.js', location.href).href, module: info.module });
+  });
+  OCCW.ready.catch(() => { OCCW.failed = true; });
+  return OCCW.ready;
+}
+async function computeHLR(shape, views) {
+  if (!OCCW.failed) {
+    try {
+      const w = await occWorker();
+      const bin = K.shapeToBin(shape);
+      const id = ++OCCW.seq;
+      return await new Promise((resolve, reject) => { OCCW.pending.set(id, { resolve, reject }); w.postMessage({ type: 'hlr', id, bin, views }, [bin.buffer]); });
+    } catch (e) { if (!OCCW.failed) throw e; }
+  }
+  // fallback (no worker available): compute here, one view per task so the page can repaint in between
+  const out = [];
+  for (const v of views) { await new Promise(r => setTimeout(r, 0)); out.push(K.hlr(shape, v.d, v.up, v.hidden)); }
+  return out;
+}
+function drawingFor(r, idx, opts) {
+  if (HLR_CACHE.size > 80) HLR_CACHE.clear();
+  return D.makeAsync(r, idx, opts, computeHLR, HLR_CACHE);
+}
+let drawSeq = 0;
+async function renderDrawing() {
+  const r = S.good || S.res;
+  const ps = $('#dPart');
+  const prev = ps.value;
+  ps.innerHTML = '';
+  if (!r || !r.parts.length) { $('.paper').innerHTML = ''; return; }
+  r.parts.forEach((p, i) => ps.append(el('option', { value: i }, p.name)));
+  ps.value = prev && +prev < r.parts.length ? prev : (S.sel ? S.sel.part : 0);
+  const seq = ++drawSeq, t0 = performance.now();
+  const msg = $('#drawMsg');
+  const busy = setTimeout(() => { if (seq === drawSeq) { msg.textContent = 'Zeichnung wird berechnet (verdeckte Kanten) …'; msg.classList.remove('hidden'); $('.paper').classList.add('busy'); } }, 150);
+  let dw;
+  try { dw = await drawingFor(r, +ps.value || 0, drawOpts()); }
+  catch (e) { clearTimeout(busy); if (seq === drawSeq) { msg.textContent = 'Zeichnung fehlgeschlagen: ' + e.message; msg.classList.remove('hidden'); $('.paper').classList.remove('busy'); } return; }
+  clearTimeout(busy);
+  if (seq !== drawSeq || !dw) return; // a newer request superseded this one
+  lastDrawing = dw;
+  $('.paper').classList.remove('busy');
+  const paper = $('.paper');
+  paper.innerHTML = D.toSVG(dw);
+  const svg = paper.querySelector('svg');
+  const fitW = ($('#drawView').clientWidth - 40) / (dw.sheet.w * 96 / 25.4);
+  if (!S.paperZoomSet) paperZoom = Math.max(0.2, Math.min(2, fitW));
+  svg.style.width = (dw.sheet.w * 96 / 25.4 * paperZoom) + 'px'; svg.style.height = (dw.sheet.h * 96 / 25.4 * paperZoom) + 'px';
+  const notes = [...dw.warnings];
+  if (r !== S.res) notes.push('Skript enthält Fehler – Zeichnung zeigt den letzten gültigen Stand.');
+  msg.textContent = notes.join(' ');
+  msg.classList.toggle('hidden', !notes.length);
+  $('#dScale').title = `Gewählt: ${dw.scale[0]}:${dw.scale[1]}, Blatt ${dw.sheet.name} · ${Math.round(performance.now() - t0)} ms`;
+}
+(function initDrawBar() {
+  const sc = $('#dScale');
+  for (const [a, b] of D.SCALES) sc.append(el('option', { value: a + ':' + b }, a + ':' + b));
+  for (const id of ['#dSheet', '#dScale', '#dHidden', '#dIso', '#dDims', '#dPart']) $(id).addEventListener('change', renderDrawing);
+  const dv = $('#drawView');
+  dv.addEventListener('wheel', e => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault(); S.paperZoomSet = true;
+    paperZoom = Math.max(0.15, Math.min(6, paperZoom * Math.exp(-e.deltaY * 0.002)));
+    const svg = dv.querySelector('svg'); if (!svg || !lastDrawing) return;
+    svg.style.width = (lastDrawing.sheet.w * 96 / 25.4 * paperZoom) + 'px'; svg.style.height = (lastDrawing.sheet.h * 96 / 25.4 * paperZoom) + 'px';
+  }, { passive: false });
+  let pan = null;
+  dv.addEventListener('pointerdown', e => { pan = { x: e.clientX, y: e.clientY, l: dv.scrollLeft, t: dv.scrollTop }; dv.setPointerCapture(e.pointerId); });
+  dv.addEventListener('pointermove', e => { if (pan) { dv.scrollLeft = pan.l - (e.clientX - pan.x); dv.scrollTop = pan.t - (e.clientY - pan.y); } });
+  dv.addEventListener('pointerup', () => { pan = null; });
+})();
+function setTab(t) {
+  S.tab = t;
+  $('#tModel').classList.toggle('active', t === 'model'); $('#tDraw').classList.toggle('active', t === 'draw');
+  $('#viewWrap').classList.toggle('hidden', t !== 'model'); $('#drawWrap').classList.toggle('hidden', t !== 'draw');
+  $('#toolOpts').classList.toggle('hidden', t !== 'model');
+  if (t === 'draw') renderDrawing(); else { resize(); requestDraw(); }
+}
+$('#tModel').onclick = () => setTab('model'); $('#tDraw').onclick = () => setTab('draw');
+
+// ───────────────────────────── files ─────────────────────────────
+function fileBase() { const r = S.res; return ((r && (r.meta.sachnummer ? r.meta.sachnummer + '_' : '') + (r.meta.titel || (r.parts[0] && r.parts[0].name))) || 'modell').replace(/[^\wäöüÄÖÜß.-]+/g, '_'); }
+// Inside a claude.ai artifact, files go through the platform's downloads capability, which only
+// accepts some extensions: .p3s is offered as .txt, CAD/mesh formats are wrapped into a .zip.
+const DL_OK = new Set(['txt', 'json', 'svg', 'pdf', 'zip', 'html', 'md', 'csv']);
+let dlCap;
+async function artifactDownload(name, data) {
+  if (dlCap === undefined) { try { dlCap = window.claude && window.claude.use ? await window.claude.use('downloads') : null; } catch (e) { dlCap = null; } }
+  if (!dlCap) return false;
+  const ext = name.split('.').pop().toLowerCase();
+  let fname = name, payload = data instanceof Uint8Array ? data : typeof data === 'string' ? data : data;
+  let note = '';
+  if (!DL_OK.has(ext)) {
+    if (ext === 'p3s') { fname = name + '.txt'; note = ' (als .txt – nach dem Speichern in .p3s umbenennen)'; }
+    else { const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data; payload = IO.zip([{ name, data: bytes }]); fname = name + '.zip'; note = ' (in einer ZIP-Datei, weil die Artifact-Umgebung .' + ext + ' nicht direkt erlaubt)'; }
+  }
+  try { await dlCap.save({ filename: fname, data: payload }); toast('Gespeichert: ' + fname + note); }
+  catch (e) { toast(e && e.code === 'declined' ? 'Speichern abgebrochen' : 'Speichern nicht möglich (' + (e && e.code || e) + ')'); }
+  return true;
+}
+function download(name, data, type) {
+  if (window.claude && window.claude.use) { artifactDownload(name, data).then(ok => { if (!ok) plainDownload(name, data, type); }); return; }
+  plainDownload(name, data, type);
+}
+function plainDownload(name, data, type) {
+  const blob = data instanceof Blob ? data : new Blob([data], { type: type || 'application/octet-stream' });
+  const a = el('a', { href: URL.createObjectURL(blob), download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast('Heruntergeladen: ' + name);
+}
+async function saveP3S() {
+  const name = fileBase() + '.p3s';
+  if (window.showSaveFilePicker && !EMBEDDED) {
+    try {
+      const h = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'Pauls-3D-Skript', accept: { 'text/plain': ['.p3s'] } }] });
+      const w = await h.createWritable(); await w.write(S.src); await w.close(); toast('Gespeichert: ' + h.name); return;
+    } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  download(name, S.src, 'text/plain;charset=utf-8');
+}
+function needModel() { if (!S.good || !S.good.parts.length) { toast('Kein Modell zum Exportieren'); return null; } return S.good; }
+const ACTS = {
+  new: () => { newDoc(EXAMPLES.neu); toast('Neues Dokument'); },
+  docs: showDocs,
+  open: () => $('#fileIn').click(),
+  save: saveP3S,
+  '3mf': () => { const r = needModel(); if (r) download(fileBase() + '.3mf', IO.threeMF(r), 'model/3mf'); },
+  x3mf: () => { const r = needModel(); if (r) download(fileBase() + '.3mf', IO.threeMF(r), 'model/3mf'); },
+  xstl: () => { const r = needModel(); if (r) download(fileBase() + '.stl', IO.stl(r.parts, fileBase()), 'model/stl'); },
+  xglb: () => { const r = needModel(); if (r) download(fileBase() + '.glb', IO.glb(r), 'model/gltf-binary'); },
+  xpdf: async () => { const dw = await ensureDrawing(); if (dw) download(fileBase() + '.pdf', D.toPDF(dw, S.good.meta), 'application/pdf'); },
+  xsvg: async () => { const dw = await ensureDrawing(); if (dw) download(fileBase() + '.svg', D.toSVG(dw), 'image/svg+xml'); },
+  xstep: () => { const r = needModel(); if (r) { try { download(fileBase() + '.step', K.toSTEP(r.parts), 'model/step'); } catch (e) { toast('STEP-Export fehlgeschlagen: ' + K.occMsg(e)); } } },
+  xdxf: async () => { const dw = await ensureDrawing(); if (dw) download(fileBase() + '.dxf', D.toDXF(dw), 'application/dxf'); },
+  xdxf12: async () => { const dw = await ensureDrawing(); if (dw) download(fileBase() + '_R12.dxf', D.toDXF(dw, { version: 'R12' }), 'application/dxf'); },
+};
+for (const k of Object.keys(EXAMPLES)) if (k !== 'neu') ACTS['ex:' + k] = () => { newDoc(EXAMPLES[k], true); toast('Beispiel geladen – als eigenes Dokument gespeichert'); };
+async function ensureDrawing() {
+  const r = needModel(); if (!r) return null;
+  if (S.tab !== 'draw' || !lastDrawing) {
+    const idx = Math.min(+($('#dPart').value || 0), r.parts.length - 1);
+    toast('Zeichnung wird berechnet …');
+    lastDrawing = await drawingFor(r, S.sel ? S.sel.part : idx, drawOpts());
+  }
+  return lastDrawing;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]');
+  if (b) { $$('.pop').forEach(p => p.classList.add('hidden')); const f = ACTS[b.dataset.act]; if (f) f(); return; }
+  const m = e.target.closest('.menu > button');
+  $$('.pop').forEach(p => { if (!m || p !== m.nextElementSibling) p.classList.add('hidden'); });
+  if (m) m.nextElementSibling.classList.toggle('hidden');
+});
+$('#fileIn').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) openFile(f); };
+async function openFile(f) {
+  try {
+    const name = f.name.toLowerCase();
+    let src = null;
+    if (name.endsWith('.3mf')) { const r = await IO.read3MF(await f.arrayBuffer()); src = r.source; if (!src) return toast('Diese 3MF-Datei enthält kein Pauls-3D-Skript (Netzimport folgt)'); }
+    else if (name.endsWith('.glb')) { src = IO.readGLB(await f.arrayBuffer()).source; if (!src) return toast('Diese GLB-Datei enthält kein Pauls-3D-Skript'); }
+    else src = await f.text();
+    newDoc(src);
+    toast('Geöffnet: ' + f.name);
+  } catch (err) { toast('Öffnen fehlgeschlagen: ' + err.message); }
+}
+let dragDepth = 0, dropEl = null;
+window.addEventListener('dragenter', e => { if (!e.dataTransfer || ![...e.dataTransfer.types].includes('Files')) return; dragDepth++; if (!dropEl) { dropEl = el('div', { class: 'drop' }, 'Datei hier ablegen (.p3s, .3mf, .glb)'); document.body.append(dropEl); } });
+window.addEventListener('dragleave', () => { if (--dragDepth <= 0 && dropEl) { dropEl.remove(); dropEl = null; dragDepth = 0; } });
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('drop', e => { e.preventDefault(); dragDepth = 0; if (dropEl) { dropEl.remove(); dropEl = null; } const f = e.dataTransfer.files[0]; if (f) openFile(f); });
+
+function dialog(title, body) {
+  $('#dlgT').textContent = title;
+  const b = $('#dlgB'); b.innerHTML = ''; if (typeof body === 'string') b.innerHTML = body; else b.append(body);
+  const d = $('#dlg'); if (!d.open) d.showModal();
+}
+$('#dlgX').onclick = () => $('#dlg').close();
+function showDocs() {
+  const box = el('div', { class: 'doclist' });
+  const idx = docsIndex();
+  if (!idx.length) box.append(el('div', { class: 'muted' }, 'Noch keine Dokumente.'));
+  for (const d of idx) {
+    const row = el('div', { class: 'row' });
+    row.append(el('button', { style: 'flex:1', onclick: () => { saveLocal(); openDoc(d.id); $('#dlg').close(); } }, el('span', null, (d.id === S.docId ? '● ' : '') + d.title), el('span', { class: 'muted' }, new Date(d.updated).toLocaleString('de-DE'))));
+    row.append(el('button', { class: 'x', title: 'Entfernen', onclick: () => { if (d.id === S.docId) return toast('Geöffnetes Dokument kann nicht entfernt werden'); ls.del('pw3d.doc.' + d.id); ls.set('pw3d.docs', JSON.stringify(docsIndex().filter(x => x.id !== d.id))); showDocs(); } }, '✕'));
+    box.append(row);
+  }
+  box.append(el('p', { class: 'muted' }, 'Dokumente liegen nur in diesem Browser (localStorage). Zum Umziehen „Speichern als .p3s“ oder „3MF mit Skript“ nutzen.'));
+  dialog('Dokumente im Browser', box);
+}
+$('#bShare').onclick = async () => {
+  if (window.claude) { // artifact: links with #s=… are not passed through, so share the script itself
+    try { await navigator.clipboard.writeText(S.src); toast('Skript in die Zwischenablage kopiert – zum Teilen einfügen'); } catch (e) { toast('Kopieren nicht möglich'); }
+    return;
+  }
+  try {
+    const code = await IO.encodeShare(S.src);
+    const url = location.href.split('#')[0] + '#s=' + code;
+    const box = el('div');
+    const inp = el('input', { type: 'text', value: url, style: 'width:100%', readonly: '' });
+    box.append(el('p', null, 'Der Link enthält das komplette Skript (komprimiert). Es wird nichts hochgeladen.'), inp,
+      el('div', { class: 'row mt6' }, el('button', { onclick: async () => { try { await navigator.clipboard.writeText(url); toast('Link kopiert'); } catch (e) { inp.select(); toast('Bitte manuell kopieren (Strg+C)'); } } }, 'Kopieren'),
+        el('button', { onclick: () => { const v = url.split('#')[0] + '?view#s=' + code; navigator.clipboard && navigator.clipboard.writeText(v); toast('Betrachter-Link kopiert'); } }, 'Nur-Ansehen-Link kopieren')),
+      el('p', { class: 'muted' }, `${url.length} Zeichen.`));
+    dialog('Teilen', box);
+  } catch (e) { toast('Teilen nicht möglich: ' + e.message); }
+};
+$('#bHelp').onclick = showHelp;
+function showHelp() {
+  dialog('Hilfe – Pauls 3D', `<div class="help">
+<p><b>Skript und 3D sind dasselbe Dokument.</b> Alles, was du im 3D-Fenster tust (Element ziehen, Bohrung setzen, Maß ändern), schreibt Pauls 3D als Änderung ins Skript – Rückgängig, Speichern und Teilen funktionieren deshalb immer gleich.</p>
+<h3>Sprache P3S (Version ${K.LANG_VERSION})</h3>
+<pre># Kommentar
+meta titel = "Lagerbock"            # Schriftfeld
+param L = 80 in 10..200  # Länge     # Parameter mit Bereich → Schieberegler
+let r = L / 4
+fn lasche(b, d = 6.6) = box(b, 20, 5) - hole(d).at(b/2, 10, 5)
+part "Platte" = box(L, 40, 10).material("S235JR")
+  - hole(M6).at(10, 10, 10)          # Zeilen mit + - &amp; setzen fort
+  - union(for i in 0..3: thread(M5, depth=8).at(20 + i*15, 30, 10))
+  - let b1 = hole(M8).at(60, 10, 10)    # unterwegs benennen …
+part "Scheibe" = washer(M8).from(b1)   # … und darauf beziehen</pre>
+<p><b>Körper:</b> <code>box(x,y,z, center, chamfer)</code> <code>cylinder(d,h)</code> <code>cone(d1,d2,h)</code> <code>sphere(d)</code> <code>tube(d,di,h)</code> <code>extrude(querschnitt, h)</code> <code>revolve((r, z), (r, z), …)</code><br>
+<b>Querschnitte</b> (2D, Mitte im Ursprung): <code>rect(b, h, r=Eckenradius)</code> <code>circle(d)</code> <code>ring(d, di)</code> <code>polygon((x, y), (x, y), …)</code>, Aussparungen mit <code>-</code> (z. B. <code>rect(40,20) - circle(8)</code>), Lage mit <code>.at(x,y)</code> <code>.rot(°)</code>.<br>
+<b>Pfade</b>: <code>path((x, y, z), (x, y, z), …, r=Biegeradius, closed=false)</code> – ein Punkt pro Argument, gerade Strecken von Punkt zu Punkt, <code>r</code> rundet die Ecken ab <code>arc(r, angle)</code> <code>helix(d, pitch, turns)</code>, verschieben mit <code>.at()</code>/<code>.rot()</code>.<br>
+<b>Austragen</b>: <code>sweep(querschnitt, pfad)</code> – der Querschnitt steht senkrecht zum Pfad (Rohre, gebogene Profile, Federn); <code>extrude(querschnitt, h)</code> nimmt Querschnitte mit Aussparungen.<br>
+<b>Normelemente</b> (Achse Z, Öffnung bei z = 0, bohrt nach −Z): <code>hole(M6 | Ø, depth, fit="fein|mittel|grob")</code> ISO 273 · <code>thread(M6, depth)</code> ISO 261, Kernloch + Bohrspitze 118° · <code>cbore(M8, depth)</code> DIN 974-1<br>
+<b>Normteile:</b> <code>screw(M8, l=30)</code> ISO 4762 · <code>nut(M8)</code> ISO 4032 · <code>washer(M8)</code> ISO 7089 · Daten: <code>M8.tap</code>, <code>M8.nut.m</code> …<br>
+<b>Passungen:</b> <code>tol(30, "H7")</code> (ISO 286, bis 120 mm) – erscheint in Zeichnung und Eigenschaften.<br>
+<b>Verknüpfen:</b> <code>a + b</code> vereinigen, <code>a - b</code> abziehen, <code>a &amp; b</code> Schnitt; <code>union()</code>, <code>diff()</code>, <code>intersect()</code>, <code>linear(k, n, (dx, dy, dz))</code>, <code>polar(k, n)</code><br>
+<b>Lage:</b> <code>.at(x,y,z)</code> <code>.rot(x°,y°,z°, pivot=(x,y,z))</code> (Drehpunkt optional, auch ein Körper) <code>.mirror(x,y,z)</code> <code>.scale(s)</code> <code>.from(b1)</code> (Lage eines anderen Körpers übernehmen, z. B. Scheibe auf Bohrung) · <b>Eigenschaften:</b> <code>.material("S235JR")</code> <code>.color("#cc3333")</code><br>
+<b>Koordinaten</b> als Tupel <code>(x, y, z)</code>, Listen mit <code>[ ]</code> (beides gleichwertig). <b>Einheiten:</b> mm (Standard), <code>2cm</code>, <code>1in</code>, Winkel in Grad. <b>Zahl direkt vor Namen</b> multipliziert: <code>2t</code> = <code>2*t</code>, <code>3(a+b)</code>, bindet stärker als <code>*</code> und <code>/</code> (<code>1/2t</code> = <code>1/(2*t)</code>); Einheiten gehen vor (<code>2m</code> = 2 Meter). Werkstoffe: ${Object.keys(K.NORM.MATERIALS).join(', ')}.</p>
+<h3>Hilfen im Skript</h3>
+<p>Beim Tippen schlägt der Editor Funktionen, Parameter, Gewindegrößen und Werkstoffe vor (Pfeiltasten, Enter/Tab; Strg+Leertaste öffnet die Liste). Steht der Cursor in einem Aufruf, zeigt eine Hilfe die Parameter, den gerade bearbeiteten fett und ein Beispiel; bei Querschnitten eine Vorschau, bei Pfaden die nummerierten Punkte im 3D-Fenster. Mit der Maus über einem Namen erscheint seine Bedeutung bzw. sein aktueller Wert. Fehler mit Tippfehler bieten „meintest du …?“ zum Anklicken.</p>
+<h3>Bedienung</h3>
+<p>Ziehen im Leeren: drehen · rechte/mittlere Taste oder Umschalt: verschieben · Rad: zoomen · zwei Finger: zoomen/verschieben · Rechtsklick/langes Drücken: Radialmenü.<br>
+Ausgewähltes Element: Pfeile verschieben entlang X/Y/Z, weiße Griffe ändern Maße, Element selbst ziehen verschiebt in der Bildebene. Umschalt beim Ziehen: feineres Raster.<br>
+Tasten: V Auswahl · B Quader · C Zylinder · H Bohrung · G Gewinde · Entf löschen · F einpassen · 1/7/4/0 Vorne/Oben/Links/Iso · O Ortho · Strg+Z/Y · Strg+S.</p>
+<h3>Zeichnung</h3>
+<p>Ansichten in Projektionsmethode 1 (ISO 5456-2), Linien nach ISO 128-2, Bemaßung nach ISO 129-1 (automatisch, vereinfacht), Blatt ISO 5457, Schriftfeld ISO 7200 aus den <code>meta</code>-Zeilen. Export als PDF (maßstäblich), SVG, DXF.</p>
+<h3>Kanten</h3>
+<p><code>.fillet(3, "|Z")</code> rundet, <code>.chamfer(1, ">Z")</code> fast Kanten. Auswahl: <code>"|X"</code>/<code>"|Y"</code>/<code>"|Z"</code> = parallel zur Achse, <code>"&gt;Z"</code>/<code>"&lt;Z"</code> = Kanten der obersten/untersten Fläche (X, Y genauso), <code>at=(x, y, z)</code> = die Kante durch diesen Punkt (schreibt das Werkzeug „Kante“, Taste R). Ohne Auswahl: alle Kanten. Bohrungen: <code>hole(6, chamfer=0.5)</code>, <code>thread(M8, depth=12, chamfer=true)</code>.</p>
+<p class="verify">Prototyp: Normtabellen stammen aus Sekundärquellen und müssen vor einer Fertigung gegen die Normen geprüft werden.</p>
+<p class="muted">Geometriekern: OpenCascade Technology (exakte Flächen und Kanten, STEP-Export), LGPL-2.1 mit Open-CASCADE-Ausnahme – siehe <a href="lib/NOTICE.md" target="_blank" rel="noopener">Hinweise</a> und <a href="lib/LICENSE-OCCT.txt" target="_blank" rel="noopener">Lizenztext</a>.</p>
+<p class="muted">Pauls 3D ${K.VERSION} · Alles läuft lokal im Browser, deine Modelle werden nicht übertragen.<br>Freie Software unter der <a href="https://www.mozilla.org/MPL/2.0/" target="_blank" rel="noopener">Mozilla Public License 2.0</a>, Quellcode: <a href="https://github.com/paulsweb-tools/threed" target="_blank" rel="noopener">github.com/paulsweb-tools/threed</a></p></div>`);
+}
+
+// theme
+function applyTheme(t) {
+  const dark = t === 'dark' || (t === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.classList.toggle('dark', dark);
+  $('#bTheme').title = 'Farbschema: ' + ({ auto: 'automatisch', light: 'hell', dark: 'dunkel' })[t];
+  requestDraw();
+}
+let theme = ls.get('pw3d.theme', 'auto');
+applyTheme(theme);
+$('#bTheme').onclick = () => { theme = { auto: 'light', light: 'dark', dark: 'auto' }[theme]; ls.set('pw3d.theme', theme); applyTheme(theme); toast($('#bTheme').title); };
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(theme));
+
+// splitters
+function splitter(elm, varName, sign, min, max, key) {
+  let st = null;
+  elm.addEventListener('pointerdown', e => { st = { x: e.clientX, w: parseFloat(getComputedStyle(document.documentElement).getPropertyValue(varName)) }; elm.setPointerCapture(e.pointerId); });
+  elm.addEventListener('pointermove', e => { if (!st) return; const w = Math.max(min, Math.min(max, st.w + sign * (e.clientX - st.x))); document.documentElement.style.setProperty(varName, w + 'px'); resize(); });
+  elm.addEventListener('pointerup', () => { if (st) ls.set(key, getComputedStyle(document.documentElement).getPropertyValue(varName)); st = null; });
+  elm.addEventListener('dblclick', () => { document.documentElement.style.removeProperty(varName); ls.del(key); resize(); });
+  const v = ls.get(key, null); if (v) document.documentElement.style.setProperty(varName, v);
+}
+splitter($('#splitL'), '--ed', 1, 240, 900, 'pw3d.ed');
+splitter($('#splitR'), '--insp', -1, 240, 600, 'pw3d.insp');
+$('#bCode').onclick = () => { document.documentElement.classList.toggle('showcode'); resize(); };
+$('#bInsp').onclick = () => document.documentElement.classList.toggle('showinsp');
+$('#snap').onchange = e => { S.snap = +e.target.value; ls.set('pw3d.snap', e.target.value); };
+S.snap = +ls.get('pw3d.snap', '1'); $('#snap').value = String(S.snap);
+
+// keyboard
+document.addEventListener('keydown', e => {
+  const inText = e.target.closest && e.target.closest('input, select, textarea');
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); saveP3S(); return; }
+  if (mod && !e.shiftKey && e.key.toLowerCase() === 'z' && (!inText || e.target === ta)) { e.preventDefault(); undo(); return; }
+  if (mod && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z')) && (!inText || e.target === ta)) { e.preventDefault(); redo(); return; }
+  if (e.key === 'F1') { e.preventDefault(); showHelp(); return; }
+  if (inText || mod || e.altKey) return;
+  if (e.key === 'Escape') { if (S.tool !== 'select') setTool('select'); else select(null); closeRadial(); return; }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && S.sel) { e.preventDefault(); deleteSel(); return; }
+  const k = e.key.toLowerCase();
+  const tool = TOOLS.find(t => t && t[2] === k);
+  if (tool && !VIEWER) { setTool(tool[0]); return; }
+  const v = { f: 'fit', '1': 'front', '3': 'right', '7': 'top', '4': 'left', '0': 'iso', o: 'ortho' }[k];
+  if (v) setView(v);
+});
+
+let toastTimer = 0;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600); }
+
+// ───────────────────────────── embedding & plugin API ─────────────────────────────
+// postMessage protocol for same-origin embedding (e.g. Heftseiten): ready / load / change
+window.addEventListener('message', e => {
+  if (e.origin !== location.origin || !e.data || typeof e.data !== 'object') return;
+  if (e.data.type === 'pw3d:load' && typeof e.data.source === 'string') { S.docId = null; loadSource(e.data.source); }
+});
+let msgTimer = 0;
+listeners.change = [d => { if (!EMBEDDED) return; clearTimeout(msgTimer); msgTimer = setTimeout(() => window.parent.postMessage({ type: 'pw3d:change', source: d.source }, location.origin), 300); }];
+window.PW3D = {
+  version: K.VERSION, kernel: K, drawing: D, io: IO,
+  getSource: () => S.src, getResult: () => S.res,
+  setSource: (t, o) => setSource(t, Object.assign({}, o)),
+  // remote edits (collaboration adapters): {s, e, text}; keeps the local caret in place
+  applyEdit: (edit, o) => { const s0 = ta.selectionStart, e0 = ta.selectionEnd; const shift = p => p >= edit.e ? p + edit.text.length - (edit.e - edit.s) : p > edit.s ? edit.s + edit.text.length : p; setSource(K.applyEdits(ta.value, [edit]), Object.assign({ sel: [shift(s0), shift(e0)], remote: true }, o)); },
+  on: (ev, f) => { (listeners[ev] || (listeners[ev] = [])).push(f); },
+  off: (ev, f) => { listeners[ev] = (listeners[ev] || []).filter(x => x !== f); },
+  select: uid => { const l = S.res && S.res.leaves.find(x => x.uid === uid); select(l || null); },
+  setView, fitView, setTool,
+};
+
+// ───────────────────────────── start ─────────────────────────────
+async function start() {
+  buildTools(); setTool('select');
+  let src = null;
+  const m = /[#&]s=([A-Za-z0-9_-]+)/.exec(location.hash);
+  if (m) { try { src = await IO.decodeShare(m[1]); S.docId = null; S.demo = false; } catch (e) { toast('Link konnte nicht gelesen werden'); } }
+  if (src == null) {
+    const cur = ls.get('pw3d.current', null);
+    if (cur && ls.get('pw3d.doc.' + cur, null) != null) { S.docId = cur; src = ls.get('pw3d.doc.' + cur); }
+  }
+  if (src == null) { src = EXAMPLES.lagerbock; S.demo = true; }
+  loadSource(src);
+  if (EMBEDDED) window.parent.postMessage({ type: 'pw3d:ready' }, location.origin);
+  if (!ls.get('pw3d.seenHint', null) && !VIEWER) { ls.set('pw3d.seenHint', '1'); setTimeout(() => toast('Tipp: Element anklicken und an den Pfeilen ziehen – das Skript ändert sich mit.'), 800); }
+  if (params.has('debug')) window.__pw3d = { S, cam, select, pick, proj, kern, renderDrawing, setTab, edgeAt };
+}
+window.__pw3dStart = start;
+window.__pw3dFail = msg => { $('#hint').textContent = msg; toast(msg); };
+})();
+</script>
+<script type="module">
+// Exact geometry kernel (OpenCascade, LGPL-2.1 – see lib/NOTICE.md). Self-hosted, loaded once, then cached.
+const OCCT_FILE = 'lib/occt-b4c23dd256';
+const hint = document.getElementById('hint');
+const say = t => { hint.textContent = t; };
+try {
+  say('Geometriekern wird geladen …');
+  const res = await fetch(OCCT_FILE + '.wasm');
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const total = +res.headers.get('content-length') || 0;
+  let wasmBinary;
+  if (res.body && res.body.getReader) {
+    const rd = res.body.getReader(), chunks = []; let got = 0;
+    for (;;) { const { done, value } = await rd.read(); if (done) break; chunks.push(value); got += value.length; say(`Geometriekern wird geladen … ${(got / 1048576).toFixed(1)} MB` + (total > got ? ` von ${(total / 1048576).toFixed(1)} MB` : '')); }
+    wasmBinary = new Uint8Array(got); let o = 0; for (const c of chunks) { wasmBinary.set(c, o); o += c.length; }
+  } else wasmBinary = new Uint8Array(await res.arrayBuffer());
+  say('Geometriekern wird gestartet …');
+  const mod = await import('./' + OCCT_FILE + '.js');
+  const oc = await mod.default({
+    wasmBinary, print() {}, printErr() {},
+    locateFile: f => f.endsWith('.wasm') ? new URL(OCCT_FILE + '.wasm', location.href).href : f,
+    instantiateWasm(imports, done) { WebAssembly.instantiate(wasmBinary, imports).then(r => { window.__pw3dOcc = { module: r.module, occUrl: new URL(OCCT_FILE + '.js', location.href).href }; done(r.instance, r.module); }); return {}; },
+  });
+  window.PW3D_K.setOCC(oc);
+  say('');
+  await window.__pw3dStart();
+} catch (e) {
+  window.__pw3dFail('Geometriekern konnte nicht geladen werden: ' + (e && e.message || e) + ' – Seite neu laden.');
+}
+</script>
+</body>
+</html>

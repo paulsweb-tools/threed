@@ -1,0 +1,16 @@
+{
+  "redirects": [
+    { "source": "/", "destination": "/p3d/", "permanent": false },
+    { "source": "/p3d", "destination": "/p3d/", "permanent": true }
+  ],
+  "headers": [
+    {
+      "source": "/p3d/lib/occt-(.*)",
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+    },
+    {
+      "source": "/p3d/(.*)\\.wasm",
+      "headers": [{ "key": "Content-Type", "value": "application/wasm" }]
+    }
+  ]
+}
