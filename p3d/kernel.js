@@ -1,0 +1,2157 @@
+/*
+ * Pauls 3D – geometry kernel
+ * Language (P3S), evaluator, exact B-rep modelling via OpenCascade, standard parts, source edits.
+ * DOM-free: runs in browsers, workers and Node.
+ * SPDX-License-Identifier: MPL-2.0
+ */
+(function (root) {
+'use strict';
+
+const K = {};
+K.VERSION = '0.5.1';
+K.LANG_VERSION = '0.1';
+
+// ───────────────────────────── vector & matrix ─────────────────────────────
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const mulS = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const len = a => Math.hypot(a[0], a[1], a[2]);
+const norm = a => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+K.vec = { add, sub, mulS, dot, cross, len, norm, lerp };
+
+// Row-major 4x4 affine matrices, p' = M·p
+const M4 = {
+  ident: () => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+  mul(a, b) {
+    const r = new Array(16);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+      r[i * 4 + j] = a[i * 4] * b[j] + a[i * 4 + 1] * b[4 + j] + a[i * 4 + 2] * b[8 + j] + a[i * 4 + 3] * b[12 + j];
+    }
+    return r;
+  },
+  translate: (x, y, z) => [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z, 0, 0, 0, 1],
+  scale: (x, y, z) => [x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0, 0, 0, 0, 1],
+  rotX(d) { const r = d * Math.PI / 180, c = cosE(r), s = sinE(r); return [1, 0, 0, 0, 0, c, -s, 0, 0, s, c, 0, 0, 0, 0, 1]; },
+  rotY(d) { const r = d * Math.PI / 180, c = cosE(r), s = sinE(r); return [c, 0, s, 0, 0, 1, 0, 0, -s, 0, c, 0, 0, 0, 0, 1]; },
+  rotZ(d) { const r = d * Math.PI / 180, c = cosE(r), s = sinE(r); return [c, -s, 0, 0, s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]; },
+  apply: (m, p) => [m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3], m[4] * p[0] + m[5] * p[1] + m[6] * p[2] + m[7], m[8] * p[0] + m[9] * p[1] + m[10] * p[2] + m[11]],
+  applyDir: (m, p) => [m[0] * p[0] + m[1] * p[1] + m[2] * p[2], m[4] * p[0] + m[5] * p[1] + m[6] * p[2], m[8] * p[0] + m[9] * p[1] + m[10] * p[2]],
+  det3: m => m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]),
+  invert(m) {
+    const d = M4.det3(m);
+    if (Math.abs(d) < 1e-12) return M4.ident();
+    const i = 1 / d;
+    const a = [
+      (m[5] * m[10] - m[6] * m[9]) * i, (m[2] * m[9] - m[1] * m[10]) * i, (m[1] * m[6] - m[2] * m[5]) * i,
+      (m[6] * m[8] - m[4] * m[10]) * i, (m[0] * m[10] - m[2] * m[8]) * i, (m[2] * m[4] - m[0] * m[6]) * i,
+      (m[4] * m[9] - m[5] * m[8]) * i, (m[1] * m[8] - m[0] * m[9]) * i, (m[0] * m[5] - m[1] * m[4]) * i];
+    const t = [m[3], m[7], m[11]];
+    return [a[0], a[1], a[2], -(a[0] * t[0] + a[1] * t[1] + a[2] * t[2]),
+      a[3], a[4], a[5], -(a[3] * t[0] + a[4] * t[1] + a[5] * t[2]),
+      a[6], a[7], a[8], -(a[6] * t[0] + a[7] * t[1] + a[8] * t[2]), 0, 0, 0, 1];
+  },
+  linear: m => [m[0], m[1], m[2], 0, m[4], m[5], m[6], 0, m[8], m[9], m[10], 0, 0, 0, 0, 1],
+  isIdentLinear: m => Math.abs(m[0] - 1) + Math.abs(m[5] - 1) + Math.abs(m[10] - 1) + Math.abs(m[1]) + Math.abs(m[2]) + Math.abs(m[4]) + Math.abs(m[6]) + Math.abs(m[8]) + Math.abs(m[9]) < 1e-9,
+};
+// exact values at multiples of 90° keep axis-aligned geometry exact
+function cosE(r) { const c = Math.cos(r); return Math.abs(c) < 1e-15 ? 0 : Math.abs(Math.abs(c) - 1) < 1e-15 ? Math.sign(c) : c; }
+function sinE(r) { const s = Math.sin(r); return Math.abs(s) < 1e-15 ? 0 : Math.abs(Math.abs(s) - 1) < 1e-15 ? Math.sign(s) : s; }
+K.M4 = M4;
+
+function hashStr(s) { // FNV-1a, 52 bit-ish via two 32-bit lanes
+  let h1 = 0x811c9dc5, h2 = 0x1b873593;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 16777619);
+    h2 = Math.imul(h2 ^ c, 2246822507);
+  }
+  return (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36);
+}
+
+K.formatNum = function (v, digits) {
+  const d = digits == null ? 3 : digits;
+  let s = (Math.round(v * 10 ** d) / 10 ** d).toFixed(d);
+  if (s.indexOf('.') >= 0) s = s.replace(/0+$/, '').replace(/\.$/, '');
+  if (s === '-0') s = '0';
+  return s;
+};
+// German drawing notation: decimal comma
+K.fmtDE = (v, digits) => K.formatNum(v, digits == null ? 2 : digits).replace('.', ',');
+
+// ───────────────────────────── standards data ─────────────────────────────
+// All values: mm. Source: secondary literature, MUST be verified against the standards (flag `verify`).
+const METRIC = {
+  //      d     P     tap    clear fine/med/coarse   ISO 4762 dk  k    s    t     ISO 4032 s   m     ISO 7089 d1    d2   h     DIN 974-1 cb d, depth
+  M3: { d: 3, P: 0.5, tap: 2.5, clr: [3.2, 3.4, 3.6], shcs: { dk: 5.5, k: 3, s: 2.5, t: 1.3 }, nut: { s: 5.5, m: 2.4 }, washer: { d1: 3.2, d2: 7, h: 0.5 }, cb: { d: 6.5, t: 3.4 } },
+  M4: { d: 4, P: 0.7, tap: 3.3, clr: [4.3, 4.5, 4.8], shcs: { dk: 7, k: 4, s: 3, t: 2 }, nut: { s: 7, m: 3.2 }, washer: { d1: 4.3, d2: 9, h: 0.8 }, cb: { d: 8, t: 4.4 } },
+  M5: { d: 5, P: 0.8, tap: 4.2, clr: [5.3, 5.5, 5.8], shcs: { dk: 8.5, k: 5, s: 4, t: 2.5 }, nut: { s: 8, m: 4.7 }, washer: { d1: 5.3, d2: 10, h: 1 }, cb: { d: 10, t: 5.4 } },
+  M6: { d: 6, P: 1, tap: 5, clr: [6.4, 6.6, 7], shcs: { dk: 10, k: 6, s: 5, t: 3 }, nut: { s: 10, m: 5.2 }, washer: { d1: 6.4, d2: 12, h: 1.6 }, cb: { d: 11, t: 6.4 } },
+  M8: { d: 8, P: 1.25, tap: 6.8, clr: [8.4, 9, 10], shcs: { dk: 13, k: 8, s: 6, t: 4 }, nut: { s: 13, m: 6.8 }, washer: { d1: 8.4, d2: 16, h: 1.6 }, cb: { d: 15, t: 8.6 } },
+  M10: { d: 10, P: 1.5, tap: 8.5, clr: [10.5, 11, 12], shcs: { dk: 16, k: 10, s: 8, t: 5 }, nut: { s: 16, m: 8.4 }, washer: { d1: 10.5, d2: 20, h: 2 }, cb: { d: 18, t: 10.6 } },
+  M12: { d: 12, P: 1.75, tap: 10.2, clr: [13, 13.5, 14.5], shcs: { dk: 18, k: 12, s: 10, t: 6 }, nut: { s: 18, m: 10.8 }, washer: { d1: 13, d2: 24, h: 2.5 }, cb: { d: 20, t: 12.6 } },
+  M16: { d: 16, P: 2, tap: 14, clr: [17, 17.5, 18.5], shcs: { dk: 24, k: 16, s: 14, t: 8 }, nut: { s: 24, m: 14.8 }, washer: { d1: 17, d2: 30, h: 3 }, cb: { d: 26, t: 16.6 } },
+  M20: { d: 20, P: 2.5, tap: 17.5, clr: [21, 22, 24], shcs: { dk: 30, k: 20, s: 17, t: 10 }, nut: { s: 30, m: 18 }, washer: { d1: 21, d2: 37, h: 3 }, cb: { d: 33, t: 20.6 } },
+};
+const FIT_CLASS = { fein: 0, mittel: 1, grob: 2, fine: 0, medium: 1, coarse: 2 };
+
+// ISO 286-1/-2 subset, nominal sizes up to 120 mm, values in µm
+const ISO286_RANGES = [3, 6, 10, 18, 30, 50, 80, 120];
+const IT = {
+  5: [4, 5, 6, 8, 9, 11, 13, 15], 6: [6, 8, 9, 11, 13, 16, 19, 22], 7: [10, 12, 15, 18, 21, 25, 30, 35],
+  8: [14, 18, 22, 27, 33, 39, 46, 54], 9: [25, 30, 36, 43, 52, 62, 74, 87], 10: [40, 48, 58, 70, 84, 100, 120, 140],
+  11: [60, 75, 90, 110, 130, 160, 190, 220], 12: [100, 120, 150, 180, 210, 250, 300, 350], 13: [140, 180, 220, 270, 330, 390, 460, 540],
+};
+// fundamental deviations of shafts (µm): f,g = es; k,n,p = ei (k valid for IT4..IT7)
+const SHAFT_DEV = {
+  f: { es: [-6, -10, -13, -16, -20, -25, -30, -36] }, g: { es: [-2, -4, -5, -6, -7, -9, -10, -12] }, h: { es: [0, 0, 0, 0, 0, 0, 0, 0] },
+  k: { ei: [0, 1, 1, 1, 2, 2, 2, 3] }, n: { ei: [4, 8, 10, 12, 15, 17, 20, 23] }, p: { ei: [6, 12, 15, 18, 22, 26, 32, 37] },
+};
+const HOLE_DEV = { F: [6, 10, 13, 16, 20, 25, 30, 36], G: [2, 4, 5, 6, 7, 9, 10, 12], H: [0, 0, 0, 0, 0, 0, 0, 0] }; // EI
+K.iso286 = function (nominal, code) {
+  const m = /^([A-Za-z]{1,2})(\d{1,2})$/.exec(String(code).trim());
+  if (!m || !(nominal > 0) || nominal > 120) return null;
+  const letter = m[1], grade = +m[2];
+  const ri = ISO286_RANGES.findIndex(r => nominal <= r);
+  if (ri < 0 || !IT[grade]) return null;
+  const it = IT[grade][ri];
+  let lo, hi;
+  if (letter === 'js' || letter === 'JS') { lo = -it / 2; hi = it / 2; }
+  else if (HOLE_DEV[letter]) { lo = HOLE_DEV[letter][ri]; hi = lo + it; }
+  else if (SHAFT_DEV[letter]) {
+    const d = SHAFT_DEV[letter];
+    if (d.es) { hi = d.es[ri]; lo = hi - it; } else { lo = d.ei[ri]; hi = lo + it; }
+  } else return null;
+  return { lo: lo / 1000, hi: hi / 1000, it: it / 1000, verify: true };
+};
+K.ISO2768 = { // general tolerances, linear (±mm) by range upper bound
+  ranges: [3, 6, 30, 120, 400, 1000, 2000],
+  f: [0.05, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5], m: [0.1, 0.1, 0.2, 0.3, 0.5, 0.8, 1.2], c: [0.2, 0.3, 0.5, 0.8, 1.2, 2, 3],
+};
+
+const MATERIALS = {
+  'S235JR': { rho: 7.85, color: '#8a9099', label: 'Baustahl S235JR' },
+  'C45': { rho: 7.85, color: '#7f868f', label: 'Vergütungsstahl C45' },
+  '1.4301': { rho: 7.9, color: '#a9b0b8', label: 'Edelstahl X5CrNi18-10 (1.4301)' },
+  'EN AW-6060': { rho: 2.7, color: '#b9c2cc', label: 'Aluminium EN AW-6060' },
+  'EN AW-7075': { rho: 2.81, color: '#aeb8c4', label: 'Aluminium EN AW-7075' },
+  'CuZn39Pb3': { rho: 8.47, color: '#c9a64a', label: 'Messing CuZn39Pb3' },
+  'POM': { rho: 1.41, color: '#e8e4dc', label: 'POM (Polyoxymethylen)' },
+  'PA6': { rho: 1.14, color: '#ddd6c2', label: 'PA6 (Polyamid)' },
+  'PLA': { rho: 1.24, color: '#4f8fd6', label: 'PLA (3D-Druck)' },
+  'PETG': { rho: 1.27, color: '#5bb39a', label: 'PETG (3D-Druck)' },
+  'ABS': { rho: 1.04, color: '#d9884a', label: 'ABS' },
+  '8.8': { rho: 7.85, color: '#5d636b', label: 'Stahl, Festigkeitsklasse 8.8' },
+};
+const COLORS = { rot: '#d64545', gruen: '#3fa45b', grün: '#3fa45b', blau: '#3d7bd9', gelb: '#e3c23a', orange: '#e38a2e', grau: '#8a9099', schwarz: '#333333', weiss: '#f2f2f2', weiß: '#f2f2f2', violett: '#8a5bd6' };
+K.NORM = { METRIC, MATERIALS, COLORS };
+
+// ───────────────────────────── lexer ─────────────────────────────
+const KEYWORDS = new Set(['param', 'let', 'part', 'meta', 'fn', 'for', 'in', 'true', 'false']);
+const UNITS = { mm: 1, cm: 10, m: 1000, in: 25.4, deg: 1 };
+const OPS3 = [];
+const OPS2 = ['..', '==', '!=', '<=', '>=', '&&', '||'];
+const OPS1 = '+-*/%^()[]{},.=<>!&|?:';
+
+function SyntaxErr(msg, s, e) { const er = new Error(msg); er.s = s; er.e = e; er.p3s = true; return er; }
+
+function lex(src, errs) {
+  const toks = [];
+  const fail = (msg, a, b) => { if (errs) errs.push({ msg, s: a, e: b }); else throw SyntaxErr(msg, a, b); };
+  let i = 0;
+  const n = src.length;
+  while (i < n) {
+    const c = src[i];
+    if (c === '\n') { toks.push({ t: 'nl', s: i, e: i + 1 }); i++; continue; }
+    if (c === ' ' || c === '\t' || c === '\r') { i++; continue; }
+    if (c === '#' || (c === '/' && src[i + 1] === '/')) { while (i < n && src[i] !== '\n') i++; continue; }
+    if (c === '/' && src[i + 1] === '*') { const j = src.indexOf('*/', i + 2); i = j < 0 ? n : j + 2; continue; }
+    if (/[0-9]/.test(c) || (c === '.' && /[0-9]/.test(src[i + 1] || ''))) {
+      const m = /^(?:\d+(?:\.(?!\.)\d*)?|\.\d+)(?:[eE][+-]?\d+)?/.exec(src.slice(i, i + 40));
+      let j = i + m[0].length;
+      let unit = null;
+      const um = /^(mm|cm|deg|in|m)(?![A-Za-z0-9_])/.exec(src.slice(j, j + 4));
+      if (um) { unit = um[1]; j += um[1].length; } else if (src[j] === '°') { unit = 'deg'; j++; }
+      toks.push({ t: 'num', v: parseFloat(m[0]) * (unit ? UNITS[unit] : 1), raw: m[0], unit, s: i, e: j });
+      i = j; continue;
+    }
+    if (/[A-Za-z_À-ɏ]/.test(c)) {
+      let j = i + 1;
+      while (j < n && /[A-Za-z0-9_À-ɏ]/.test(src[j])) j++;
+      const w = src.slice(i, j);
+      toks.push({ t: KEYWORDS.has(w) ? w : 'id', v: w, s: i, e: j });
+      i = j; continue;
+    }
+    if (c === '"' || c === "'") {
+      let j = i + 1, out = '';
+      while (j < n && src[j] !== c && src[j] !== '\n') {
+        if (src[j] === '\\' && j + 1 < n) { const x = src[j + 1]; out += x === 'n' ? '\n' : x; j += 2; } else out += src[j++];
+      }
+      if (src[j] !== c) { fail('Zeichenkette nicht geschlossen', i, j); toks.push({ t: 'str', v: out, s: i, e: j }); i = j; continue; }
+      toks.push({ t: 'str', v: out, s: i, e: j + 1 });
+      i = j + 1; continue;
+    }
+    const two = src.substr(i, 2);
+    if (OPS2.includes(two)) { toks.push({ t: two, s: i, e: i + 2 }); i += 2; continue; }
+    if (OPS1.includes(c)) { toks.push({ t: c, s: i, e: i + 1 }); i++; continue; }
+    fail(`Unerwartetes Zeichen „${c}“`, i, i + 1); i++;
+  }
+  // drop newlines inside brackets and for line continuations
+  const out = [];
+  let depth = 0;
+  const contAfter = new Set(['+', '-', '*', '/', '%', '^', '&', '|', '=', ',', '(', '[', '{', '?', ':', '..', '==', '!=', '<', '>', '<=', '>=', '&&', '||', '!', '.']);
+  const contBefore = new Set(['.', '+', '-', '*', '/', '&', '|', '?', ':', ')', ']', '}', '..', '&&', '||']);
+  for (let k = 0; k < toks.length; k++) {
+    const t = toks[k];
+    if ('([{'.includes(t.t)) depth++;
+    if (')]}'.includes(t.t)) depth = Math.max(0, depth - 1);
+    if (t.t === 'nl') {
+      // a statement keyword at the start of a line always begins a new statement (error recovery)
+      let nk = k + 1;
+      while (nk < toks.length && toks[nk].t === 'nl') nk++;
+      // (not after an operator or comma: `- let x = …` / `(let x = …` is an inline binding)
+      const pv = out.length ? out[out.length - 1] : null;
+      if (depth > 0 && nk < toks.length && ['part', 'param', 'let', 'meta', 'fn'].includes(toks[nk].t) && !(toks[nk].t === 'let' && pv && contAfter.has(pv.t))) depth = 0;
+      if (depth > 0) continue;
+      const prev = out.length ? out[out.length - 1] : null;
+      if (!prev || prev.t === 'nl') continue;
+      if (contAfter.has(prev.t)) continue;
+      let nx = k + 1;
+      while (nx < toks.length && toks[nx].t === 'nl') nx++;
+      if (nx < toks.length && contBefore.has(toks[nx].t)) continue;
+    }
+    out.push(t);
+  }
+  out.push({ t: 'eof', s: n, e: n });
+  return out;
+}
+K.lex = lex;
+
+// ───────────────────────────── parser ─────────────────────────────
+function parse(src) {
+  const errors = [];
+  const toks = lex(src, errors);
+  let p = 0;
+  const peek = (o = 0) => toks[p + o];
+  const at = t => toks[p].t === t;
+  const next = () => toks[p++];
+  const expect = (t, what) => {
+    if (!at(t)) { const k = toks[p]; throw SyntaxErr(`Erwartet ${what || '„' + t + '“'}`, k.s, Math.max(k.e, k.s + 1)); }
+    return next();
+  };
+  const endStmt = () => {
+    if (at('nl') || at(';')) { next(); return; }
+    if (at('eof')) return;
+    const k = toks[p];
+    throw SyntaxErr('Zeilenende erwartet', k.s, k.e);
+  };
+
+  function program() {
+    const body = [];
+    while (!at('eof')) {
+      if (at('nl') || at(';')) { next(); continue; }
+      const p0 = p;
+      try { body.push(statement()); }
+      catch (e) {
+        if (!e.p3s) throw e;
+        errors.push({ msg: e.message, s: e.s, e: e.e });
+        if (p === p0) next();
+        while (!at('eof') && !at('nl') && !at(';')) next();
+      }
+    }
+    return { k: 'prog', body, s: 0, e: src.length, errors };
+  }
+  function statement() {
+    const t = peek();
+    if (t.t === 'param' || t.t === 'let' || t.t === 'meta') {
+      next();
+      const id = expect('id', 'einen Namen');
+      expect('=');
+      const v = expr();
+      let range = null;
+      if (t.t === 'param' && at('in')) { next(); range = rangeExpr(); }
+      const node = { k: t.t, name: id.v, nameS: id.s, nameE: id.e, v, range, s: t.s, e: (range || v).e };
+      endStmt();
+      return node;
+    }
+    if (t.t === 'part') {
+      next();
+      let name, nameNode;
+      if (at('str') || at('id')) { const nt = next(); name = nt.v; nameNode = { s: nt.s, e: nt.e }; } else throw SyntaxErr('Name des Teils erwartet', peek().s, peek().e);
+      expect('=');
+      const v = expr();
+      const node = { k: 'part', name, nameNode, v, s: t.s, e: v.e };
+      endStmt();
+      return node;
+    }
+    if (t.t === 'fn') {
+      next();
+      const id = expect('id', 'einen Funktionsnamen');
+      expect('(');
+      const params = [];
+      while (!at(')')) {
+        const pn = expect('id', 'einen Parameternamen');
+        let def = null;
+        if (at('=')) { next(); def = expr(); }
+        params.push({ name: pn.v, def });
+        if (!at(')')) expect(',');
+      }
+      expect(')');
+      expect('=');
+      const body = expr();
+      const node = { k: 'fn', name: id.v, params, body, s: t.s, e: body.e };
+      endStmt();
+      return node;
+    }
+    if (t.t === 'id' && peek(1).t === '=') {
+      next(); next();
+      const v = expr();
+      const node = { k: 'let', name: t.v, nameS: t.s, nameE: t.e, v, s: t.s, e: v.e };
+      endStmt();
+      return node;
+    }
+    const v = expr();
+    const node = { k: 'expr', v, s: v.s, e: v.e };
+    endStmt();
+    return node;
+  }
+  function expr() { return ternary(); }
+  function ternary() {
+    const c = orE();
+    if (at('?')) {
+      next();
+      const a = expr();
+      expect(':');
+      const b = expr();
+      return { k: 'cond', c, a, b, s: c.s, e: b.e };
+    }
+    return c;
+  }
+  function binLeft(sub, ops) {
+    return function () {
+      let a = sub();
+      while (ops.includes(peek().t)) {
+        const op = next();
+        const b = sub();
+        a = { k: 'bin', op: op.t, a, b, opS: op.s, s: a.s, e: b.e };
+      }
+      return a;
+    };
+  }
+  const mulE = binLeft(unary, ['*', '/', '%', '&']);
+  const addE = binLeft(mulE, ['+', '-', '|']);
+  function rangeExpr() {
+    const a = addE();
+    if (at('..')) { next(); const b = addE(); return { k: 'range', a, b, s: a.s, e: b.e }; }
+    return a;
+  }
+  function cmpE() {
+    const a = rangeExpr();
+    if (['==', '!=', '<', '>', '<=', '>='].includes(peek().t)) { const op = next(); const b = rangeExpr(); return { k: 'bin', op: op.t, a, b, opS: op.s, s: a.s, e: b.e }; }
+    return a;
+  }
+  const andE = binLeft(cmpE, ['&&']);
+  const orE = binLeft(andE, ['||']);
+  function unary() {
+    if (at('-') || at('!')) { const op = next(); const a = unary(); return { k: 'un', op: op.t, a, s: op.s, e: a.e }; }
+    if (at('+')) { next(); return unary(); }
+    return pow();
+  }
+  function pow() {
+    let a = postfix();
+    // implicit multiplication: a number written directly before a name or "(" (2t, 3(a + b), 0.5M8.d)
+    // multiplies, binding tighter than * and /; units win (2mm, 1in), so 2m is 2 metres, not 2·m
+    if (a.k === 'num' && !a.unit && peek().s === a.e && (at('id') || at('('))) {
+      const b = pow();
+      return { k: 'bin', op: '*', a, b, implicit: true, s: a.s, e: b.e };
+    }
+    if (at('^')) { next(); const b = unary(); return { k: 'bin', op: '^', a, b, s: a.s, e: b.e }; }
+    return a;
+  }
+  function args() {
+    const lp = expect('(');
+    const list = [];
+    while (!at(')')) {
+      let name = null, s = peek().s;
+      if ((at('id') || at('fn')) && peek(1).t === '=') { name = next().v; next(); }
+      const v = expr();
+      list.push({ name, v, s, e: v.e });
+      if (!at(')')) expect(',', '„,“ oder „)“');
+    }
+    const rp = expect(')');
+    return { list, lp: lp.s, rp: rp.s };
+  }
+  function postfix() {
+    let a = primary();
+    if (a.k === 'num') return a; // 2(…) and 2t are implicit products (see pow), not calls
+    for (;;) {
+      if (at('.')) {
+        next();
+        const id = expect('id', 'einen Methodennamen');
+        const mem = { k: 'mem', obj: a, name: id.v, s: a.s, e: id.e, nameS: id.s };
+        if (at('(')) { const ar = args(); a = { k: 'call', fn: mem, args: ar.list, lp: ar.lp, rp: ar.rp, s: a.s, e: ar.rp + 1 }; } else a = mem;
+      } else if (at('(')) {
+        const ar = args();
+        a = { k: 'call', fn: a, args: ar.list, lp: ar.lp, rp: ar.rp, s: a.s, e: ar.rp + 1 };
+      } else if (at('[')) {
+        next();
+        const i = expr();
+        const rb = expect(']');
+        a = { k: 'idx', obj: a, i, s: a.s, e: rb.e };
+      } else break;
+    }
+    return a;
+  }
+  function primary() {
+    const t = peek();
+    if (t.t === 'num') { next(); return { k: 'num', v: t.v, raw: t.raw, unit: t.unit, s: t.s, e: t.e }; }
+    if (t.t === 'str') { next(); return { k: 'str', v: t.v, s: t.s, e: t.e }; }
+    if (t.t === 'true' || t.t === 'false') { next(); return { k: 'bool', v: t.t === 'true', s: t.s, e: t.e }; }
+    if (t.t === 'id') { next(); return { k: 'id', name: t.v, s: t.s, e: t.e }; }
+    if (t.t === 'let') {
+      // inline binding: `- let bore1 = cbore(M8).at(12, 12, t)` names an intermediate value.
+      // The value binds tighter than + - * /: use parentheses for a whole expression.
+      next();
+      const id = expect('id', 'einen Namen');
+      expect('=');
+      const v = unary();
+      return { k: 'letx', name: id.v, nameS: id.s, nameE: id.e, v, s: t.s, e: v.e };
+    }
+    if (t.t === '(') {
+      next();
+      if (at(')')) { const r = next(); return { k: 'vec', items: [], tuple: true, s: t.s, e: r.e }; }
+      const a = expr();
+      if (at(',')) { // tuple: (x, y, z) – one element needs a trailing comma: (5,)
+        const items = [a];
+        while (at(',')) { next(); if (at(')')) break; items.push(expr()); }
+        const r = expect(')', '„,“ oder „)“');
+        return { k: 'vec', items, tuple: true, s: t.s, e: r.e };
+      }
+      const r = expect(')');
+      return { k: 'paren', a, s: t.s, e: r.e };
+    }
+    if (t.t === '[') {
+      next();
+      const items = [];
+      while (!at(']')) { items.push(expr()); if (!at(']')) expect(',', '„,“ oder „]“'); }
+      const r = expect(']');
+      return { k: 'vec', items, s: t.s, e: r.e };
+    }
+    if (t.t === 'for') {
+      next();
+      const id = expect('id', 'eine Zählvariable');
+      expect('in');
+      const it = rangeExpr();
+      expect(':');
+      const body = expr();
+      return { k: 'for', v: id.v, it, body, s: t.s, e: body.e };
+    }
+    throw SyntaxErr(t.t === 'eof' ? 'Unerwartetes Ende' : `Unerwartetes „${src.slice(t.s, t.e) || t.t}“`, t.s, Math.max(t.e, t.s + 1));
+  }
+  const ast = program();
+  // parent links
+  (function link(node, parent) {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) { node.forEach(x => link(x, parent)); return; }
+    if (node.k) Object.defineProperty(node, 'parent', { value: parent, writable: true, enumerable: false });
+    for (const key of ['body', 'v', 'range', 'a', 'b', 'c', 'fn', 'obj', 'i', 'items', 'it']) if (node[key] && typeof node[key] === 'object') link(node[key], node.k ? node : parent);
+    if (node.args) node.args.forEach(x => { link(x.v, node); });
+    if (node.params) node.params.forEach(x => x.def && link(x.def, node));
+  })(ast, null);
+  return ast;
+}
+K.parse = parse;
+
+// ───────────────────────────── exact geometry (OpenCascade B-rep) ─────────────────────────────
+// Bodies are kept as exact boundary representations (planes, cylinders, cones, spheres, tori, B-splines;
+// lines, circles, arcs). Triangles are produced only for display, picking and mesh exports.
+let oc = null;
+K.setOCC = function (o) { oc = o; };
+K.hasOCC = () => !!oc;
+const del = (...xs) => { for (const x of xs) if (x && typeof x.delete === 'function') { try { x.delete(); } catch (e) { /* already freed */ } } };
+function zone() { const list = []; const z = x => (list.push(x), x); z.free = () => { for (const x of list) del(x); list.length = 0; }; return z; }
+const segCount = (d, fn) => fn ? Math.max(3, Math.round(fn)) : Math.max(24, Math.min(96, Math.round(d * 2.4 / 4) * 4));
+function signedArea2(pts) { let a = 0; for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length]; a += p[0] * q[1] - q[0] * p[1]; } return a / 2; }
+const hashOf = s => oc.ReplicadShapeHasher.HashCode(s, 2147483647);
+const occMsg = e => { try { if (oc && typeof WebAssembly !== 'undefined' && WebAssembly.Exception && e instanceof WebAssembly.Exception && oc.getExceptionMessage) return 'OpenCascade: ' + oc.getExceptionMessage(e).filter(Boolean).join(' – '); } catch (x) { /* ignore */ } return e && e.message || String(e); };
+K.occMsg = occMsg;
+const PR = z => z(new oc.Message_ProgressRange());
+
+// ── 2D cross-sections: exact segments (line / 3-point arc / full circle) plus a sampled outline ──
+function sampleSegs2(segs) {
+  const out = [];
+  for (const s of segs) {
+    if (s.t === 'line') out.push(s.a);
+    else if (s.t === 'circle') { const n = segCount(2 * s.r); for (let i = 0; i < n; i++) { const t = i / n * Math.PI * 2; out.push([s.c[0] + s.r * Math.cos(t), s.c[1] + s.r * Math.sin(t)]); } }
+    else if (s.t === 'arc') { for (const p of arcPoints2(s, 8)) out.push(p); out.pop(); }
+  }
+  return out;
+}
+function circleFrom3(a, m, b) { // 2D circumcircle
+  const ax = a[0], ay = a[1], bx = m[0], by = m[1], cx = b[0], cy = b[1];
+  const d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+  const ux = ((ax * ax + ay * ay) * (by - cy) + (bx * bx + by * by) * (cy - ay) + (cx * cx + cy * cy) * (ay - by)) / d;
+  const uy = ((ax * ax + ay * ay) * (cx - bx) + (bx * bx + by * by) * (ax - cx) + (cx * cx + cy * cy) * (bx - ax)) / d;
+  return { c: [ux, uy], r: Math.hypot(ax - ux, ay - uy) };
+}
+function arcPoints2(s, n) {
+  const { c, r } = circleFrom3(s.a, s.m, s.b);
+  const ang = p => Math.atan2(p[1] - c[1], p[0] - c[0]);
+  let a0 = ang(s.a), am = ang(s.m), a1 = ang(s.b);
+  const norm2 = x => ((x % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+  const ccw = norm2(am - a0) < norm2(a1 - a0);
+  const sweep = ccw ? norm2(a1 - a0) : -norm2(a0 - a1);
+  const k = Math.max(n, Math.ceil(Math.abs(sweep) / (Math.PI / 24)));
+  const pts = [];
+  for (let i = 0; i <= k; i++) { const t = a0 + sweep * i / k; pts.push([c[0] + r * Math.cos(t), c[1] + r * Math.sin(t)]); }
+  return pts;
+}
+class Profile {
+  constructor(contours) { // contours: arrays of segments; first = outer
+    this.exact = contours.map((segs, i) => {
+      const pts = sampleSegs2(segs), a = signedArea2(pts);
+      return (i === 0 ? a < 0 : a > 0) ? reverseSegs(segs) : segs;
+    });
+    this.contours = this.exact.map(sampleSegs2);
+  }
+  bbox() { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of this.contours[0]) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); } return [x0, y0, x1, y1]; }
+  map(f) { return new Profile(this.exact.map(segs => segs.map(s => s.t === 'circle' ? { t: 'circle', c: f(s.c), r: s.r } : s.t === 'arc' ? { t: 'arc', a: f(s.a), m: f(s.m), b: f(s.b) } : { t: 'line', a: f(s.a), b: f(s.b) }))); }
+  key() { return JSON.stringify(this.exact).replace(/(\d\.\d{6})\d+/g, '$1'); }
+  area() { let a = signedArea2(this.contours[0]); for (const h of this.contours.slice(1)) a += signedArea2(h); return a; }
+  isCircle() { const e = this.exact; return e.length === 1 && e[0].length === 1 && e[0][0].t === 'circle' ? e[0][0] : null; }
+}
+function reverseSegs(segs) { return segs.slice().reverse().map(s => s.t === 'line' ? { t: 'line', a: s.b, b: s.a } : s.t === 'arc' ? { t: 'arc', a: s.b, m: s.m, b: s.a } : s); }
+const polySegs = pts => pts.map((p, i) => ({ t: 'line', a: p, b: pts[(i + 1) % pts.length] }));
+K.Profile = Profile;
+
+// ── 3D paths: exact segments (line / 3-point arc / circle / spline) plus sampled points ──
+class Path3 {
+  constructor(segs, pts, closed, extra) { this.segs = segs; this.pts = pts; this.closed = !!closed; Object.assign(this, { axis: null, bends: [], ctrl: null }, extra || {}); }
+  map(f) {
+    const fd = (c, n) => norm(sub(f(add(c, n)), f(c)));
+    const segs = this.segs.map(s => {
+      if (s.t === 'line') return { t: 'line', a: f(s.a), b: f(s.b) };
+      if (s.t === 'arc') return { t: 'arc', a: f(s.a), m: f(s.m), b: f(s.b) };
+      if (s.t === 'circle') return { t: 'circle', c: f(s.c), n: fd(s.c, s.n), r: s.r, x: s.x ? fd(s.c, s.x) : null };
+      if (s.t === 'helix') {
+        const ax = fd(s.c, s.ax), x = fd(s.c, s.x), y = fd(s.c, cross(s.ax, s.x));
+        return Object.assign({}, s, { c: f(s.c), ax, x, hand: s.hand * Math.sign(dot(cross(ax, x), y) || 1) });
+      }
+      return { t: 'spline', pts: s.pts.map(f) };
+    });
+    return new Path3(segs, this.pts.map(f), this.closed, { axis: this.axis && this.axis.map(f), bends: this.bends.map(b => ({ r: b.r, mid: f(b.mid), c: f(b.c) })), ctrl: this.ctrl && this.ctrl.map(f) });
+  }
+  key() { return JSON.stringify(this.segs).replace(/(\d\.\d{6})\d+/g, '$1'); }
+  length() { let L = 0; for (let i = 1; i < this.pts.length; i++) L += len(sub(this.pts[i], this.pts[i - 1])); if (this.closed) L += len(sub(this.pts[0], this.pts[this.pts.length - 1])); return L; }
+  start() { return this.pts[0]; }
+  end() { return this.pts[this.pts.length - 1]; }
+}
+K.Path3 = Path3;
+function rotAbout(v, axis, ang) { const c = Math.cos(ang), s = Math.sin(ang); return add(add(mulS(v, c), mulS(cross(axis, v), s)), mulS(axis, dot(axis, v) * (1 - c))); }
+// polyline with filleted corners → exact lines and arcs (bend radius); legs shared by two bends give half each
+function filletPath(pts, r, closed, bends) {
+  const n = pts.length, segs = [], samp = [];
+  const corner = i => !(!closed && (i === 0 || i === n - 1)) && r > 0;
+  const T = []; // trimmed corner data
+  for (let i = 0; i < n; i++) {
+    if (!corner(i)) { T.push({ s: pts[i], e: pts[i] }); continue; }
+    const V = pts[i], A = pts[(i - 1 + n) % n], C = pts[(i + 1) % n];
+    const a = norm(sub(V, A)), c = norm(sub(C, V));
+    const dl = Math.acos(Math.max(-1, Math.min(1, dot(a, c))));
+    if (dl < 1e-6) { T.push({ s: V, e: V }); continue; }
+    let rr = r, L = rr * Math.tan(dl / 2);
+    const shareIn = closed || i - 1 > 0 ? 0.5 : 1, shareOut = closed || i + 1 < n - 1 ? 0.5 : 1;
+    const maxL = Math.min(len(sub(V, A)) * shareIn, len(sub(C, V)) * shareOut);
+    if (L > maxL + 1e-9) { L = maxL; rr = L / Math.tan(dl / 2); bends.reduced = Math.min(bends.reduced || Infinity, rr); }
+    const S0 = sub(V, mulS(a, L)), E0 = add(V, mulS(c, L));
+    const Cc = add(V, mulS(norm(sub(c, a)), rr / Math.cos(dl / 2)));
+    const mid = add(Cc, mulS(norm(add(sub(S0, Cc), sub(E0, Cc))), rr));
+    bends.push({ r: rr, c: Cc, mid });
+    const k = Math.max(2, Math.ceil(dl / (6 * Math.PI / 180))), arcPts = [];
+    const u0 = sub(S0, Cc), u1 = sub(E0, Cc);
+    for (let j = 0; j <= k; j++) { const t = j / k; arcPts.push(add(Cc, mulS(add(mulS(u0, Math.sin((1 - t) * dl)), mulS(u1, Math.sin(t * dl))), 1 / Math.sin(dl)))); }
+    T.push({ s: S0, e: E0, arc: { t: 'arc', a: S0, m: mid, b: E0 }, arcPts });
+  }
+  const last = closed ? n : n - 1;
+  for (let i = 0; i < last; i++) {
+    const cur = T[i], nx = T[(i + 1) % n];
+    if (cur.arc) { segs.push(cur.arc); samp.push(...cur.arcPts.slice(0, -1)); }
+    else samp.push(cur.s);
+    if (len(sub(nx.s, cur.e)) > 1e-9) segs.push({ t: 'line', a: cur.e, b: nx.s });
+  }
+  if (closed) { if (T[0].arc && false) samp.push(T[0].s); }
+  else { const lt = T[n - 1]; samp.push(lt.s); }
+  return { segs, pts: samp };
+}
+
+// ── OCC helpers ──
+const G = {
+  pnt: (z, p) => z(new oc.gp_Pnt(p[0], p[1], p[2])),
+  dir: (z, d) => z(new oc.gp_Dir(d[0], d[1], d[2])),
+  vec: (z, v) => z(new oc.gp_Vec(v[0], v[1], v[2])),
+  ax2: (z, p, n, x) => x ? z(new oc.gp_Ax2(G.pnt(z, p), G.dir(z, n), G.dir(z, x))) : z(new oc.gp_Ax2(G.pnt(z, p), G.dir(z, n))),
+  edge3(z, s) { // segment → TopoDS_Edge
+    if (s.t === 'line') return z(new oc.BRepBuilderAPI_MakeEdge(G.pnt(z, s.a), G.pnt(z, s.b))).Edge();
+    if (s.t === 'arc') { const mk = z(new oc.GC_MakeArcOfCircle(G.pnt(z, s.a), G.pnt(z, s.m), G.pnt(z, s.b))); return z(new oc.BRepBuilderAPI_MakeEdge(z(mk.Value()))).Edge(); }
+    if (s.t === 'circle') { const circ = z(new oc.gp_Circ(G.ax2(z, s.c, s.n, s.x || undefined), s.r)); return z(new oc.BRepBuilderAPI_MakeEdge(circ)).Edge(); }
+    if (s.t === 'helix') {
+      // exact helix: a straight line in the (angle, height) parameter plane of a cylinder
+      const ax3 = z(new oc.gp_Ax3(G.pnt(z, s.c), G.dir(z, s.ax), G.dir(z, s.x)));
+      const surf = z(new oc.Geom_CylindricalSurface(ax3, s.r));
+      const du = 2 * Math.PI * s.hand, L = Math.hypot(du, s.pitch);
+      const line = z(new oc.Geom2d_Line(z(new oc.gp_Pnt2d(du * s.u0, s.pitch * s.u0)), z(new oc.gp_Dir2d(du, s.pitch))));
+      const e = z(new oc.BRepBuilderAPI_MakeEdge(line, surf, 0, L * (s.u1 - s.u0))).Edge();
+      oc.BRepLib.BuildCurves3d(e);
+      return e;
+    }
+    if (s.t === 'spline') {
+      const arr = z(new oc.NCollection_Array1_gp_Pnt(1, s.pts.length));
+      s.pts.forEach((p, i) => arr.SetValue(i + 1, G.pnt(z, p)));
+      const bs = z(new oc.GeomAPI_PointsToBSpline(arr, 3, 8, oc.GeomAbs_Shape.GeomAbs_C2, 1e-4));
+      return z(new oc.BRepBuilderAPI_MakeEdge(z(bs.Curve()))).Edge();
+    }
+    throw new Error('unknown segment ' + s.t);
+  },
+  wire(z, segs3) { const mw = z(new oc.BRepBuilderAPI_MakeWire()); for (const s of segs3) mw.Add(z(G.edge3(z, s))); if (!mw.IsDone()) throw new Error('Kontur ist nicht geschlossen oder nicht zusammenhängend'); return z(mw.Wire()); },
+  face(z, segs3) { const mf = z(new oc.BRepBuilderAPI_MakeFace(G.wire(z, segs3), true)); if (!mf.IsDone()) throw new Error('Querschnitt ist nicht eben'); return z(mf.Face()); },
+  segs2to3(segs, f) { return segs.map(s => { if (s.t === 'line') return { t: 'line', a: f(s.a), b: f(s.b) }; if (s.t === 'arc') return { t: 'arc', a: f(s.a), m: f(s.m), b: f(s.b) }; const c = f(s.c), ex = sub(f([s.c[0] + 1, s.c[1]]), c), ey = sub(f([s.c[0], s.c[1] + 1]), c); return { t: 'circle', c, n: norm(cross(ex, ey)), x: norm(ex), r: s.r }; }); },
+  bool(op, a, b) {
+    const z = zone();
+    try {
+      const B = op === 'union' ? oc.BRepAlgoAPI_Fuse : op === 'diff' ? oc.BRepAlgoAPI_Cut : oc.BRepAlgoAPI_Common;
+      const mk = z(new B(a, b, PR(z)));
+      mk.Build(PR(z));
+      if (!mk.IsDone() || mk.HasErrors()) throw new Error('Boolesche Operation fehlgeschlagen');
+      return mk.Shape();
+    } finally { z.free(); }
+  },
+  transform(shape, m) {
+    const z = zone();
+    try {
+      const t = z(new oc.gp_Trsf());
+      if (M4.det3(m) < 0) { // mirror (possibly combined): decompose as mirror(X) · (m · mirror(X))
+        const mx = z(new oc.gp_Trsf()); mx.SetMirror(G.ax2(z, [0, 0, 0], [1, 0, 0]));
+        const r = M4.mul(m, M4.scale(-1, 1, 1));
+        t.SetValues(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11]);
+        t.Multiply(mx);
+      } else t.SetValues(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]);
+      const mk = z(new oc.BRepBuilderAPI_Transform(shape, t, true, false));
+      return mk.Shape();
+    } finally { z.free(); }
+  },
+  box(x, y, z0, center) { const z = zone(); try { return z(new oc.BRepPrimAPI_MakeBox(G.pnt(z, center ? [-x / 2, -y / 2, -z0 / 2] : [0, 0, 0]), x, y, z0)).Shape(); } finally { z.free(); } },
+  cyl(r, h, z0) { const z = zone(); try { return z(new oc.BRepPrimAPI_MakeCylinder(G.ax2(z, [0, 0, z0 || 0], [0, 0, 1]), r, h)).Shape(); } finally { z.free(); } },
+  sphere(r) { const z = zone(); try { return z(new oc.BRepPrimAPI_MakeSphere(r)).Shape(); } finally { z.free(); } },
+  // revolve a closed (r, z) outline (exact segments) around Z
+  revolveSegs(segs2) {
+    const z = zone();
+    try {
+      const f = G.face(z, G.segs2to3(segs2, p => [p[0], 0, p[1]]));
+      const ax = z(new oc.gp_Ax1(G.pnt(z, [0, 0, 0]), G.dir(z, [0, 0, 1])));
+      return z(new oc.BRepPrimAPI_MakeRevol(f, ax, 2 * Math.PI, false)).Shape();
+    } finally { z.free(); }
+  },
+  revolvePts(pts) { const P = []; for (const p of pts) if (!P.length || Math.hypot(p[0] - P[P.length - 1][0], p[1] - P[P.length - 1][1]) > 1e-9) P.push(p); if (Math.hypot(P[0][0] - P[P.length - 1][0], P[0][1] - P[P.length - 1][1]) < 1e-9) P.pop(); return G.revolveSegs(polySegs(P)); },
+  cone(r1, r2, h, z0) { const pts = [[0, z0], [r1, z0], [r2, z0 + h], [0, z0 + h]].filter((p, i, a) => i === 0 || p[0] > 0 || a[i - 1][0] > 0); return G.revolvePts(pts); },
+  prismContour(segs2, h) { const z = zone(); try { const f = G.face(z, G.segs2to3(segs2, p => [p[0], p[1], 0])); return z(new oc.BRepPrimAPI_MakePrism(f, G.vec(z, [0, 0, h]), false, true)).Shape(); } finally { z.free(); } },
+  prism(prof, h) { let s = G.prismContour(prof.exact[0], h); for (const hole of prof.exact.slice(1)) { const t = G.prismContour(hole, h + 2); const t2 = G.transform(t, M4.translate(0, 0, -1)); const r = G.bool('diff', s, t2); del(s, t, t2); s = r; } return s; },
+  sweepContour(segs2, path, frame) {
+    const z = zone();
+    try {
+      const [P0, nn, b, t0] = frame;
+      const spine = G.wire(z, path.segs);
+      const prof = G.wire(z, G.segs2to3(segs2, p => add(P0, add(mulS(nn, p[0]), mulS(b, p[1])))));
+      const ps = z(new oc.BRepOffsetAPI_MakePipeShell(spine));
+      ps.SetMode(false);
+      ps.SetTransitionMode(oc.BRepBuilderAPI_TransitionMode.BRepBuilderAPI_RightCorner);
+      ps.Add(prof, false, false);
+      ps.Build(PR(z));
+      if (!ps.IsDone()) throw new Error('Austragung fehlgeschlagen (Querschnitt zu groß für den Biegeradius?)');
+      ps.MakeSolid();
+      return ps.Shape();
+    } finally { z.free(); }
+  },
+  fillet(shape, edges, r, chamfer) {
+    const z = zone();
+    try {
+      const mk = chamfer ? z(new oc.BRepFilletAPI_MakeChamfer(shape)) : z(new oc.BRepFilletAPI_MakeFillet(shape, oc.ChFi3d_FilletShape.ChFi3d_Rational));
+      for (const e of edges) mk.Add(r, e);
+      mk.Build(PR(z));
+      if (!mk.IsDone()) throw new Error(chamfer ? 'Fase nicht möglich (zu groß?)' : 'Rundung nicht möglich (Radius zu groß?)');
+      return mk.Shape();
+    } finally { z.free(); }
+  },
+  unify(shape) { const z = zone(); try { const u = z(new oc.ShapeUpgrade_UnifySameDomain(shape, true, true, false)); u.Build(); return u.Shape(); } catch (e) { return null; } finally { z.free(); } },
+  bbox(shape) {
+    const z = zone();
+    try { const b = z(new oc.Bnd_Box()); oc.BRepBndLib.Add(shape, b, false); if (b.IsVoid()) return null; const p = z(b.CornerMin()), q = z(b.CornerMax()); return { min: [p.X(), p.Y(), p.Z()], max: [q.X(), q.Y(), q.Z()] }; } finally { z.free(); }
+  },
+  props(shape) {
+    const z = zone();
+    try {
+      const v = z(new oc.GProp_GProps()); oc.BRepGProp.VolumeProperties(shape, v, false, false, false);
+      const s = z(new oc.GProp_GProps()); oc.BRepGProp.SurfaceProperties(shape, s, false, false);
+      const c = z(v.CentreOfMass());
+      const valid = z(new oc.BRepCheck_Analyzer(shape, true, false, false)).IsValid();
+      return { volume: v.Mass(), area: s.Mass(), com: [c.X(), c.Y(), c.Z()], valid };
+    } finally { z.free(); }
+  },
+  explore(shape, type, f) {
+    const z = zone();
+    try {
+      const T = type === 'face' ? oc.TopAbs_ShapeEnum.TopAbs_FACE : type === 'edge' ? oc.TopAbs_ShapeEnum.TopAbs_EDGE : oc.TopAbs_ShapeEnum.TopAbs_SOLID;
+      const ex = z(new oc.TopExp_Explorer(shape, T, oc.TopAbs_ShapeEnum.TopAbs_SHAPE));
+      const seen = new Set();
+      while (ex.More()) {
+        const cur = ex.Current(), h = hashOf(cur);
+        if (!seen.has(h)) { seen.add(h); f(type === 'face' ? oc.TopoDS.Face(cur) : type === 'edge' ? oc.TopoDS.Edge(cur) : cur, h); }
+        del(cur);
+        ex.Next();
+      }
+    } finally { z.free(); }
+  },
+  // analytic signature of a face's surface, for attributing faces to the elements they came from
+  faceSig(face) {
+    const z = zone();
+    try {
+      const a = z(new oc.BRepAdaptor_Surface(face, true)), t = a.GetType(), S = oc.GeomAbs_SurfaceType;
+      const P = p => [p.X(), p.Y(), p.Z()];
+      if (t === S.GeomAbs_Plane) { const pl = z(a.Plane()), ax = z(pl.Axis()); return { t: 'pl', n: P(z(ax.Direction())), p: P(z(pl.Location())) }; }
+      if (t === S.GeomAbs_Cylinder) { const c = z(a.Cylinder()), ax = z(c.Axis()); return { t: 'cy', n: P(z(ax.Direction())), p: P(z(ax.Location())), r: c.Radius() }; }
+      if (t === S.GeomAbs_Cone) { const c = z(a.Cone()), ax = z(c.Axis()); return { t: 'co', n: P(z(ax.Direction())), p: P(z(c.Apex())), a: Math.abs(c.SemiAngle()) }; }
+      if (t === S.GeomAbs_Sphere) { const c = z(a.Sphere()); return { t: 'sp', p: P(z(c.Location())), r: c.Radius() }; }
+      if (t === S.GeomAbs_Torus) { const c = z(a.Torus()), ax = z(c.Axis()); return { t: 'to', n: P(z(ax.Direction())), p: P(z(ax.Location())), R: c.MajorRadius(), r: c.MinorRadius() }; }
+      return { t: 'other' };
+    } catch (e) { return { t: 'other' }; } finally { z.free(); }
+  },
+  edgeInfo(edge) {
+    const z = zone();
+    try {
+      const a = z(new oc.BRepAdaptor_Curve(edge)), t = a.GetType(), C = oc.GeomAbs_CurveType;
+      const f = a.FirstParameter(), l = a.LastParameter();
+      const P = u => { const p = z(a.Value(u)); return [p.X(), p.Y(), p.Z()]; };
+      const info = { a: P(f), b: P(l), m: P((f + l) / 2) };
+      if (t === C.GeomAbs_Line) info.kind = 'line';
+      else if (t === C.GeomAbs_Circle) { const c = z(a.Circle()), ax = z(c.Axis()), loc = z(c.Location()), d = z(ax.Direction()); info.kind = 'circle'; info.c = [loc.X(), loc.Y(), loc.Z()]; info.n = [d.X(), d.Y(), d.Z()]; info.r = c.Radius(); }
+      else info.kind = 'curve';
+      const N = info.kind === 'line' ? 1 : 24; info.pts = []; for (let i = 0; i <= N; i++) info.pts.push(P(f + (l - f) * i / N));
+      info.degenerate = oc.BRep_Tool.Degenerated(edge);
+      return info;
+    } finally { z.free(); }
+  },
+  mesh(shape, defl) {
+    const md = oc.ReplicadMeshExtractor.extract(shape, defl, 0.25, false);
+    try {
+      const buf = () => oc.wasmMemory.buffer;
+      const pos = new Float32Array(buf(), md.getVerticesPtr(), md.getVerticesSize()).slice();
+      const nrm = new Float32Array(buf(), md.getNormalsPtr(), md.getNormalsSize()).slice();
+      const tri = new Uint32Array(buf(), md.getTrianglesPtr(), md.getTrianglesSize()).slice();
+      const groups = new Int32Array(buf(), md.getFaceGroupsPtr(), md.getFaceGroupsSize()).slice();
+      return { pos, nrm, tri, groups };
+    } finally { del(md); }
+  },
+  edgeMesh(shape, defl) {
+    const md = oc.ReplicadEdgeMeshExtractor.extract(shape, defl, 0.25);
+    try {
+      const buf = () => oc.wasmMemory.buffer;
+      const lines = new Float32Array(buf(), md.getLinesPtr(), md.getLinesSize()).slice();
+      const groups = new Int32Array(buf(), md.getEdgeGroupsPtr(), md.getEdgeGroupsSize()).slice();
+      return { lines, groups };
+    } finally { del(md); }
+  },
+  pointDist(shape, p) {
+    const z = zone();
+    try { const v = z(new oc.BRepBuilderAPI_MakeVertex(G.pnt(z, p))).Vertex(); z(v); const d = z(new oc.BRepExtrema_DistShapeShape(v, shape, PR(z))); return d.IsDone() ? d.Value() : Infinity; } catch (e) { return Infinity; } finally { z.free(); }
+  },
+};
+K.G = G;
+// transform a face signature by a rigid (+uniform scale, mirror) matrix
+function sigXf(s, m) {
+  if (!s || s.t === 'other') return s;
+  const sc = len(M4.applyDir(m, [1, 0, 0]));
+  const o = { t: s.t };
+  if (s.n) o.n = norm(M4.applyDir(m, s.n));
+  if (s.p) o.p = M4.apply(m, s.p);
+  if (s.r != null) o.r = s.r * sc;
+  if (s.R != null) o.R = s.R * sc;
+  if (s.a != null) o.a = s.a;
+  return o;
+}
+function sigMatch(f, l, tol) {
+  if (!f || !l || f.t !== l.t || f.t === 'other') return false;
+  const par = (a, b) => Math.abs(Math.abs(dot(a, b)) - 1) < 1e-6;
+  const onLine = (p, q, n) => len(cross(sub(p, q), n)) < tol;
+  switch (f.t) {
+    case 'pl': return par(f.n, l.n) && Math.abs(dot(sub(f.p, l.p), l.n)) < tol;
+    case 'cy': return par(f.n, l.n) && Math.abs(f.r - l.r) < tol && onLine(f.p, l.p, l.n);
+    case 'co': return par(f.n, l.n) && len(sub(f.p, l.p)) < tol && Math.abs(f.a - l.a) < 1e-6;
+    case 'sp': return len(sub(f.p, l.p)) < tol && Math.abs(f.r - l.r) < tol;
+    case 'to': return par(f.n, l.n) && len(sub(f.p, l.p)) < tol && Math.abs(f.R - l.R) < tol && Math.abs(f.r - l.r) < tol;
+  }
+  return false;
+}
+
+// ───────────────────────────── values ─────────────────────────────
+class Tol { constructor(v, code, lim) { this.v = v; this.code = code; this.lo = lim ? lim.lo : 0; this.hi = lim ? lim.hi : 0; } valueOf() { return this.v; } toString() { return `${K.formatNum(this.v)} ${this.code}`; } }
+K.Tol = Tol;
+class Thread { constructor(name, spec) { this.name = name; Object.assign(this, spec); } valueOf() { return this.d; } toString() { return this.name; } }
+class Solid {
+  // frame: placement of the body (product of the transforms applied to it); a boolean result takes the frame
+  // of its first operand. Used by .from(other) to place one body relative to another.
+  constructor(shape, leaves, key, attrs, frame) { this.shape = shape; this.leaves = leaves; this.key = key; this.attrs = attrs || {}; this.frame = frame || M4.ident(); }
+}
+class Fn { constructor(name, params, body, closure) { this.name = name; this.params = params; this.body = body; this.closure = closure; } }
+class Builtin { constructor(name, sig, impl, doc) { this.name = name; this.sig = sig; this.impl = impl; this.doc = doc; } }
+K.Solid = Solid;
+
+const typeName = v => v instanceof Solid ? 'Körper' : v instanceof Profile ? 'Querschnitt' : v instanceof Path3 ? 'Pfad' : v instanceof Thread ? 'Gewinde' : typeof v === 'number' || v instanceof Tol ? 'Zahl' : typeof v === 'string' ? 'Text' : Array.isArray(v) ? 'Liste' : typeof v === 'boolean' ? 'Wahrheitswert' : v instanceof Fn || v instanceof Builtin ? 'Funktion' : 'Wert';
+
+// ───────────────────────────── evaluator ─────────────────────────────
+function RunErr(msg, node) { const e = new Error(msg); e.s = node ? node.s : 0; e.e = node ? node.e : 0; e.p3s = true; return e; }
+
+function createKernel() {
+  const cache = new Map();
+  const cacheGet = k => { const v = cache.get(k); if (v) { cache.delete(k); cache.set(k, v); } return v; };
+  const trash = [];
+  const meshCache = new Map();
+  const cacheSet = (k, v) => { cache.set(k, v); if (cache.size > 400) { const old = cache.keys().next().value; trash.push(cache.get(old)); cache.delete(old); } };
+  let lastLive = new Set();
+  function sweepTrash(live) { // free evicted shapes that are no longer shown
+    for (let i = trash.length - 1; i >= 0; i--) { const sh = trash[i].shape; if (!sh || (!live.has(sh) && ![...cache.values()].some(c => c.shape === sh))) { if (sh) del(sh); trash.splice(i, 1); } }
+  }
+
+  function run(src, opts) {
+    opts = opts || {};
+    const t0 = Date.now();
+    if (!oc) throw new Error('Geometriekern (OpenCascade) ist nicht geladen');
+    const res = { src, ast: null, parts: [], meta: {}, metaNodes: {}, params: [], errors: [], warnings: [], leaves: [], time: 0, notes: [], values: new Map() };
+    let ast;
+    try { ast = parse(src); } catch (e) { res.errors.push({ msg: e.message, s: e.s || 0, e: e.e || 0 }); res.time = Date.now() - t0; return res; }
+    res.ast = ast;
+    for (const e of ast.errors) res.errors.push(e);
+    let steps = 0;
+    const global = new Map(Object.entries(builtins()));
+    const ctx = { res, steps: 0 };
+    const leafSeen = new Map();
+
+    function tick(node) { if (++steps > 300000) throw RunErr('Abbruch: zu viele Rechenschritte (Endlosschleife?)', node); }
+    function lookup(env, name, node) {
+      for (let e = env; e; e = e.parent) if (e.vars.has(name)) return e.vars.get(name);
+      if (global.has(name)) return global.get(name);
+      if (/^M\d+$/.test(name) && METRIC[name]) return new Thread(name, METRIC[name]);
+      const cands = new Set(global.keys());
+      for (let e = env; e; e = e.parent) for (const k of e.vars.keys()) cands.add(k);
+      for (const k of Object.keys(METRIC)) cands.add(k);
+      const near = closestName(name, cands);
+      const er = RunErr(`Unbekannter Name „${name}“` + (near ? ` – meintest du „${near}“?` : ''), node);
+      if (near) er.fix = { s: node.s, e: node.e, text: near, label: `„${near}“ einsetzen` };
+      throw er;
+    }
+    const num = (v, node, what) => {
+      if (v instanceof Tol || v instanceof Thread) return +v;
+      if (typeof v !== 'number' || !isFinite(v)) throw RunErr(`${what || 'Zahl'} erwartet, gefunden: ${typeName(v)}`, node);
+      return v;
+    };
+
+    function evalNode(node, env) {
+      tick(node);
+      switch (node.k) {
+        case 'num':
+          if (node.unit && !node.warned) {
+            // 2m is 2 metres even when a name m exists – say so, the reader may have meant 2·m
+            let shadow = global.has(node.unit);
+            for (let e = env; e && !shadow; e = e.parent) shadow = e.vars.has(node.unit);
+            if (shadow) { node.warned = true; res.warnings.push({ msg: `„${node.raw}${node.unit}“ ist eine Einheit (${node.raw} ${node.unit}), nicht ${node.raw}·${node.unit} – für das Produkt ${node.raw}*${node.unit} schreiben`, s: node.s, e: node.e }); }
+          }
+          return node.v;
+        case 'str': return node.v;
+        case 'bool': return node.v;
+        case 'id': return lookup(env, node.name, node);
+        case 'paren': return evalNode(node.a, env);
+        case 'letx': { const v = evalNode(node.v, env); env.vars.set(node.name, v); return v; }
+        case 'vec': return node.items.map(x => evalNode(x, env));
+        case 'cond': return truthy(evalNode(node.c, env)) ? evalNode(node.a, env) : evalNode(node.b, env);
+        case 'range': {
+          const a = num(evalNode(node.a, env), node.a), b = num(evalNode(node.b, env), node.b);
+          if (Math.abs(b - a) > 10000) throw RunErr('Bereich zu groß', node);
+          const out = []; for (let i = a; a <= b ? i <= b + 1e-9 : i >= b - 1e-9; i += a <= b ? 1 : -1) out.push(i);
+          return out;
+        }
+        case 'for': {
+          let it = evalNode(node.it, env);
+          if (typeof it === 'number') { const n = it; it = []; for (let i = 0; i < n; i++) it.push(i); }
+          if (!Array.isArray(it)) throw RunErr('for erwartet einen Bereich oder eine Liste', node.it);
+          return it.map((x, i) => { const e2 = { vars: new Map([[node.v, x]]), parent: env, iter: (env.iter || '') + '/' + i }; return evalNode(node.body, e2); });
+        }
+        case 'idx': {
+          const o = evalNode(node.obj, env), i = num(evalNode(node.i, env), node.i);
+          if (!Array.isArray(o)) throw RunErr('Index nur auf Listen', node);
+          if (i < 0 || i >= o.length) throw RunErr('Index außerhalb der Liste', node);
+          return o[Math.floor(i)];
+        }
+        case 'un': {
+          const a = evalNode(node.a, env);
+          if (node.op === '!') return !truthy(a);
+          if (Array.isArray(a)) return a.map(x => -num(x, node));
+          return -num(a, node.a);
+        }
+        case 'bin': return binop(node, evalNode(node.a, env), evalNode(node.b, env));
+        case 'mem': {
+          const o = evalNode(node.obj, env);
+          if (o instanceof Thread || (o && typeof o === 'object' && !Array.isArray(o) && !(o instanceof Solid))) {
+            if (node.name in o) return o[node.name];
+          }
+          if (Array.isArray(o)) { const i = { x: 0, y: 1, z: 2 }[node.name]; if (i != null) return o[i]; }
+          if (o instanceof Tol) { if (node.name === 'lo') return o.lo; if (node.name === 'hi') return o.hi; if (node.name === 'v') return o.v; }
+          throw RunErr(`„.${node.name}“ gibt es für ${typeName(o)} nicht (Klammern vergessen?)`, node);
+        }
+        case 'call': return call(node, env);
+        default: throw RunErr('Unbekannter Ausdruck', node);
+      }
+    }
+    const truthy = v => !!(v instanceof Tol ? v.v : v);
+    function binop(node, a, b) {
+      const op = node.op;
+      if (a instanceof Profile || b instanceof Profile) {
+        if (!(a instanceof Profile) || !(b instanceof Profile)) throw RunErr(`„${op}“ verbindet zwei Querschnitte, nicht ${typeName(a)} und ${typeName(b)}`, node);
+        if (op !== '-') throw RunErr('Querschnitte: nur „-“ (Aussparung) ist möglich, z. B. circle(30) - circle(26)', node);
+        const [x0, y0, x1, y1] = a.bbox(), [u0, v0, u1, v1] = b.bbox();
+        if (!(u0 > x0 && v0 > y0 && u1 < x1 && v1 < y1)) throw RunErr('Die Aussparung muss ganz innerhalb des Querschnitts liegen', node);
+        return new Profile(a.exact.concat([b.exact[0]]));
+      }
+      if (a instanceof Solid || b instanceof Solid) {
+        if (!(a instanceof Solid) || !(b instanceof Solid)) throw RunErr(`„${op}“ verbindet zwei Körper, nicht ${typeName(a)} und ${typeName(b)}`, node);
+        const o = op === '+' || op === '|' ? 'union' : op === '-' ? 'diff' : op === '&' ? 'intersect' : null;
+        if (!o) throw RunErr(`„${op}“ ist für Körper nicht definiert (nur + - &)`, node);
+        return boolean(o, a, b);
+      }
+      if (Array.isArray(a) || Array.isArray(b)) {
+        if (Array.isArray(a) && Array.isArray(b)) {
+          if (op === '==' ) return a.length === b.length && a.every((x, i) => +x === +b[i]);
+          if (a.length !== b.length) throw RunErr('Listen unterschiedlicher Länge', node);
+          return a.map((x, i) => arith(op, num(x, node), num(b[i], node), node));
+        }
+        if (Array.isArray(a)) return a.map(x => arith(op, num(x, node), num(b, node.b), node));
+        return b.map(x => arith(op, num(a, node.a), num(x, node), node));
+      }
+      if (op === '==') return (typeof a === 'string' ? a : +a) === (typeof b === 'string' ? b : +b);
+      if (op === '!=') return (typeof a === 'string' ? a : +a) !== (typeof b === 'string' ? b : +b);
+      if (op === '&&') return truthy(a) && truthy(b);
+      if (op === '||') return truthy(a) || truthy(b);
+      if (op === '+' && (typeof a === 'string' || typeof b === 'string')) return String(a) + String(b);
+      return arith(op, num(a, node.a), num(b, node.b), node);
+    }
+    function arith(op, a, b, node) {
+      switch (op) {
+        case '+': return a + b; case '-': return a - b; case '*': return a * b;
+        case '/': if (b === 0) throw RunErr('Division durch 0', node); return a / b;
+        case '%': return a % b; case '^': return Math.pow(a, b);
+        case '<': return a < b; case '>': return a > b; case '<=': return a <= b; case '>=': return a >= b;
+      }
+      throw RunErr(`„${op}“ ist für Zahlen nicht definiert`, node);
+    }
+
+    function bindArgs(sig, argNodes, env, node) {
+      const out = {}, nodes = {}, positional = [];
+      for (const a of argNodes) {
+        const v = evalNode(a.v, env);
+        if (a.name) {
+          if (sig && !sig.includes(a.name) && !sig.includes('...')) throw RunErr(`Unbekannter Parameter „${a.name}“ (möglich: ${sig.join(', ')})`, a.v);
+          out[a.name] = v; nodes[a.name] = a;
+        } else positional.push([v, a]);
+      }
+      let pi = 0;
+      for (const [v, a] of positional) {
+        if (!sig || sig.includes('...')) { out['$' + pi] = v; nodes['$' + pi] = a; pi++; continue; }
+        while (pi < sig.length && sig[pi] in out) pi++;
+        if (pi >= sig.length) throw RunErr('Zu viele Argumente', a.v);
+        out[sig[pi]] = v; nodes[sig[pi]] = a; pi++;
+      }
+      out.$list = positional.map(x => x[0]);
+      out.$nodes = nodes;
+      out.$call = node;
+      return out;
+    }
+
+    function call(node, env) {
+      if (node.fn.k === 'mem') {
+        const obj = evalNode(node.fn.obj, env);
+        const name = node.fn.name;
+        if (obj instanceof Solid) return solidMethod(obj, name, node, env);
+        if (Array.isArray(obj) && obj.length && obj.every(x => x instanceof Solid) && ['fillet', 'chamfer'].includes(name)) return solidMethod(unionAll(obj, node), name, node, env);
+        if (obj instanceof Profile) {
+          if (name === 'at' || name === 'move') { const a = bindArgs(['x', 'y'], node.args, env, node); const dx = num(a.x || 0, node), dy = num(a.y || 0, node); return obj.map(p => [p[0] + dx, p[1] + dy]); }
+          if (name === 'rot' || name === 'rotate') {
+            const a = bindArgs(['a', 'pivot'], node.args, env, node); const r = num(a.a, node) * Math.PI / 180, c = cosE(r), sn = sinE(r);
+            const q = a.pivot == null ? [0, 0] : (Array.isArray(a.pivot) ? [num(a.pivot[0], node), num(a.pivot[1], node)] : (() => { throw RunErr('pivot braucht einen Punkt (x, y)', node); })());
+            return obj.map(p => { const x = p[0] - q[0], y = p[1] - q[1]; return [q[0] + c * x - sn * y, q[1] + sn * x + c * y]; });
+          }
+          if (name === 'mirror') { const a = bindArgs(['x', 'y'], node.args, env, node); const v = norm([num(a.x || 0, node), num(a.y || 0, node), 0]); return obj.map(p => { const d = 2 * (p[0] * v[0] + p[1] * v[1]); return [p[0] - d * v[0], p[1] - d * v[1]]; }); }
+          throw RunErr(`Methode „.${name}“ gibt es für Querschnitte nicht (möglich: at, rot, mirror)`, node.fn);
+        }
+        if (obj instanceof Path3) {
+          const a = bindArgs(['x', 'y', 'z', 'pivot'], node.args, env, node), v = vec3(a, node);
+          if (name === 'at' || name === 'move') return obj.map(p => add(p, v));
+          if (name === 'rot' || name === 'rotate') {
+            let m = M4.mul(M4.rotZ(v[2]), M4.mul(M4.rotY(v[1]), M4.rotX(v[0])));
+            if (a.pivot != null) {
+              if (!Array.isArray(a.pivot)) throw RunErr('pivot braucht einen Punkt (x, y, z)', node);
+              const q = [num(a.pivot[0], node), num(a.pivot[1], node), a.pivot[2] == null ? 0 : num(a.pivot[2], node)];
+              m = M4.mul(M4.translate(q[0], q[1], q[2]), M4.mul(m, M4.translate(-q[0], -q[1], -q[2])));
+            }
+            return obj.map(p => M4.apply(m, p));
+          }
+          throw RunErr(`Methode „.${name}“ gibt es für Pfade nicht (möglich: at, rot)`, node.fn);
+        }
+        if (Array.isArray(obj) && obj.length && obj.every(x => x instanceof Solid) && ['at', 'move', 'rot', 'rotate', 'mirror', 'scale', 'color', 'material', 'name'].includes(name)) {
+          return solidMethod(unionAll(obj, node), name, node, env);
+        }
+        throw RunErr(`Methode „${name}“ gibt es für ${typeName(obj)} nicht`, node.fn);
+      }
+      const f = evalNode(node.fn, env);
+      if (f instanceof Builtin) {
+        const a = bindArgs(f.sig, node.args, env, node);
+        a.$env = env;
+        const v = f.impl(a, node);
+        if (!(v instanceof Solid) && !res.values.has(node.s)) res.values.set(node.s, v);
+        return v;
+      }
+      if (f instanceof Fn) {
+        if ((env.depth || 0) > 120) throw RunErr('Rekursion zu tief', node);
+        const a = bindArgs(f.params.map(p => p.name), node.args, env, node);
+        const e2 = { vars: new Map(), parent: f.closure, depth: (env.depth || 0) + 1, iter: env.iter };
+        for (const p of f.params) {
+          if (p.name in a) e2.vars.set(p.name, a[p.name]);
+          else if (p.def) e2.vars.set(p.name, evalNode(p.def, e2));
+          else throw RunErr(`Argument „${p.name}“ fehlt`, node);
+        }
+        return evalNode(f.body, e2);
+      }
+      throw RunErr(`${typeName(f)} ist keine Funktion`, node.fn);
+    }
+
+    // ── solids
+    function makeLeaf(kind, a, node, extra) {
+      const env = a.$env || {};
+      const id = kind + '@' + node.s + (env.iter || '');
+      const leaf = Object.assign({
+        kind, node, nodeS: node.s, nodeE: node.e, rp: node.rp, args: {}, argNodes: {},
+        chain: [], M: M4.ident(), iter: env.iter || '', uid: id, sign: 1,
+      }, extra || {});
+      for (const k in a) if (!k.startsWith('$')) leaf.args[k] = a[k];
+      for (const k in a.$nodes) leaf.argNodes[k] = a.$nodes[k];
+      return leaf;
+    }
+    function primSolid(kind, a, node, build, extra) {
+      const kv = v => typeof v === 'number' ? v : v instanceof Thread ? 'T:' + v.name : v instanceof Tol ? 'tol:' + v.toString() : v instanceof Profile || v instanceof Path3 ? v.key() : JSON.stringify(v);
+      const key = hashStr(kind + JSON.stringify(Object.keys(a).filter(k => !k.startsWith('$')).map(k => [k, kv(a[k])])) + '@' + node.s + ':' + src.slice(node.s, node.e) + (a.$env && a.$env.iter || '') + (extra && extra.keyExtra || ''));
+      const hit = cacheGet(key);
+      if (hit) return hit;
+      const leaf = makeLeaf(kind, a, node, extra);
+      let shape;
+      try { shape = build(); } catch (e) { if (e.p3s) throw e; throw RunErr(occMsg(e), node); }
+      leaf.local = shape;
+      const s = new Solid(shape, [leaf], key, {});
+      cacheSet(key, s);
+      return s;
+    }
+    function transformSolid(s, m, entry) {
+      const key = hashStr('T' + m.map(x => x.toFixed(9)).join(',') + (entry ? entry.op + '@' + entry.node.s + ':' + src.slice(entry.node.s, entry.node.e) + entry.iter : '') + '(' + s.key + ')');
+      const hit = cacheGet(key);
+      if (hit) return hit;
+      const leaves = s.leaves.map(l => Object.assign({}, l, { M: M4.mul(m, l.M), chain: entry ? l.chain.concat([Object.assign({ m }, entry)]) : l.chain }));
+      const r = new Solid(s.shape ? G.transform(s.shape, m) : null, leaves, key, Object.assign({}, s.attrs), M4.mul(m, s.frame));
+      cacheSet(key, r);
+      return r;
+    }
+    function boolean(op, a, b, node) {
+      const key = hashStr(op + '(' + a.key + ',' + b.key + ')');
+      const hit = cacheGet(key);
+      if (hit) return hit;
+      let shape;
+      if (!a.shape) shape = op === 'union' ? b.shape : null;
+      else if (!b.shape) shape = op === 'intersect' ? null : a.shape;
+      else {
+        const ba = G.bbox(a.shape), bb = G.bbox(b.shape);
+        const ov = ba && bb && ba.min[0] <= bb.max[0] && bb.min[0] <= ba.max[0] && ba.min[1] <= bb.max[1] && bb.min[1] <= ba.max[1] && ba.min[2] <= bb.max[2] && bb.min[2] <= ba.max[2];
+        if (!ov && op === 'diff') shape = a.shape;
+        else { try { shape = G.bool(op, a.shape, b.shape); } catch (e) { throw RunErr(e.message, node); } }
+      }
+      const bl = op === 'diff' ? b.leaves.map(l => Object.assign({}, l, { sign: -l.sign })) : b.leaves;
+      const r = new Solid(shape, a.leaves.concat(bl), key, Object.assign({}, b.attrs, a.attrs), a.shape || !b.shape ? a.frame : b.frame);
+      cacheSet(key, r);
+      return r;
+    }
+    function unionAll(list, node) {
+      const flat = [];
+      (function f(x) { if (Array.isArray(x)) x.forEach(f); else if (x instanceof Solid) flat.push(x); else if (x != null) throw RunErr(`Körper erwartet, gefunden: ${typeName(x)}`, node); })(list);
+      if (!flat.length) return new Solid(null, [], 'empty', {});
+      let cur = flat;
+      while (cur.length > 1) {
+        const nx = [];
+        for (let i = 0; i < cur.length; i += 2) nx.push(i + 1 < cur.length ? boolean('union', cur[i], cur[i + 1], node) : cur[i]);
+        cur = nx;
+      }
+      return cur[0];
+    }
+    // edge selection for fillet/chamfer: "|X|Y|Z" parallel, ">X" / "<X" on the max/min side, at=(x,y,z) nearest edge
+    function selectEdges(shape, sels, at, node) {
+      const all = [];
+      G.explore(shape, 'edge', (e, h) => { const info = G.edgeInfo(e); if (!info.degenerate) all.push({ e, h, info }); else del(e); });
+      const bb = G.bbox(shape), size = bb ? len(sub(bb.max, bb.min)) : 1, tol = Math.max(1e-4, size * 1e-6) * 10;
+      const ax = { X: 0, Y: 1, Z: 2 };
+      const test = (info, sel) => {
+        const m = /^([|<>])([XYZ])$/i.exec(sel.trim());
+        if (!m) throw RunErr(`Kantenauswahl „${sel}“ unbekannt (möglich: "|X", "|Y", "|Z", ">X", "<X", ">Y", "<Y", ">Z", "<Z")`, node);
+        const i = ax[m[2].toUpperCase()];
+        if (m[1] === '|') { if (info.kind !== 'line') return false; const d = norm(sub(info.b, info.a)); return Math.abs(Math.abs(d[i]) - 1) < 1e-6; }
+        const ref = m[1] === '>' ? bb.max[i] : bb.min[i];
+        return info.pts.every(p => Math.abs(p[i] - ref) < tol);
+      };
+      let pick = all;
+      if (at) {
+        let best = null, bd = Infinity;
+        for (const x of all) {
+          let d = Infinity;
+          const P = x.info.pts;
+          for (let k = 0; k < P.length - 1; k++) { const A = P[k], B = P[k + 1], AB = sub(B, A), L2 = dot(AB, AB); const t = L2 ? Math.max(0, Math.min(1, dot(sub(at, A), AB) / L2)) : 0; d = Math.min(d, len(sub(at, add(A, mulS(AB, t))))); }
+          if (d < bd) { bd = d; best = x; }
+        }
+        if (!best || bd > Math.max(0.05, size * 2e-3)) throw RunErr(`An (${at.map(v => K.formatNum(v, 2)).join(', ')}) liegt keine Kante (mehr) – Modell geändert? Kante neu wählen.`, node);
+        pick = [best];
+      } else if (sels.length) pick = all.filter(x => sels.some(s => test(x.info, s)));
+      for (const x of all) if (!pick.includes(x)) del(x.e);
+      if (!pick.length) throw RunErr('Keine passende Kante gefunden', node);
+      return pick;
+    }
+    function edgeOp(s, kind, node, env) {
+      const a = bindArgs(['...'], node.args, env, node);
+      for (const k in a) if (!k.startsWith('$') && k !== 'at') throw RunErr(`Unbekannter Parameter „${k}“ (möglich: at)`, a.$nodes[k].v);
+      const [rv, ...sels] = a.$list;
+      const r = num(rv, node);
+      if (!(r > 0)) throw RunErr(kind === 'fillet' ? 'Radius muss größer als 0 sein' : 'Fasenlänge muss größer als 0 sein', node);
+      if (sels.some(x => typeof x !== 'string')) throw RunErr('Kantenauswahl als Text, z. B. "|Z" oder ">Z"', node);
+      const at = a.at != null ? vec3({ x: a.at }, node) : null;
+      if (!s.shape) throw RunErr('Kein Körper zum Bearbeiten', node);
+      const key = hashStr(kind + r + JSON.stringify(sels) + JSON.stringify(at) + '@' + node.s + ':' + src.slice(node.s, node.e) + (env.iter || '') + '(' + s.key + ')');
+      const hit = cacheGet(key);
+      if (hit) return hit;
+      const edges = selectEdges(s.shape, sels, at, node);
+      let shape;
+      try { shape = G.fillet(s.shape, edges.map(x => x.e), r, kind === 'chamfer'); } catch (e) { throw RunErr(e.message, node); } finally { for (const x of edges) del(x.e); }
+      // the new faces belong to a leaf of this operation, so they can be selected and found in the script
+      const before = new Set(); G.explore(s.shape, 'face', (f, h) => { before.add(h); del(f); });
+      const sigs = []; G.explore(shape, 'face', (f, h) => { if (!before.has(h)) sigs.push(G.faceSig(f)); del(f); });
+      const leaf = makeLeaf(kind, Object.assign({ r, $env: env, $nodes: Object.assign({}, a.$nodes, a.$nodes.$0 ? { r: a.$nodes.$0 } : {}) }, at ? { at } : {}), node, { localSigs: sigs, local: null, edgeOp: { r, sels, at, n: edges.length } });
+      const res2 = new Solid(shape, s.leaves.concat([leaf]), key, Object.assign({}, s.attrs), s.frame);
+      cacheSet(key, res2);
+      return res2;
+    }
+    function vec3(a, node, names) {
+      // accepts (x,y,z) or ([x,y,z])
+      const n = names || ['x', 'y', 'z'];
+      if (Array.isArray(a[n[0]])) { const v = a[n[0]]; return [num(v[0] || 0, node), num(v[1] || 0, node), num(v[2] || 0, node)]; }
+      return [num(a[n[0]] == null ? 0 : a[n[0]], node), num(a[n[1]] == null ? 0 : a[n[1]], node), num(a[n[2]] == null ? 0 : a[n[2]], node)];
+    }
+    function solidMethod(s, name, node, env) {
+      if (name === 'fillet' || name === 'chamfer') return edgeOp(s, name, node, env);
+      if (name === 'from') {
+        // place s in the frame of another body (or of an earlier part given by name)
+        const a = bindArgs(['ref'], node.args, env, node);
+        let ref = a.ref;
+        if (typeof ref === 'string') {
+          const p = res.parts.find(q => q.name === ref);
+          if (!p) throw RunErr(`Kein Teil „${ref}“ vor dieser Zeile` + (res.parts.length ? ` (bekannt: ${res.parts.map(q => '"' + q.name + '"').join(', ')})` : ''), node);
+          ref = p.solid;
+        }
+        if (!(ref instanceof Solid)) throw RunErr(`.from braucht einen Körper oder den Namen eines Teils, gefunden: ${typeName(ref)}`, node);
+        const entry = { op: 'from', node, iter: env.iter || '', argNodes: a.$nodes, args: {} };
+        return transformSolid(s, ref.frame, entry);
+      }
+      const sigs = { at: ['x', 'y', 'z'], move: ['x', 'y', 'z'], rot: ['x', 'y', 'z', 'pivot'], rotate: ['x', 'y', 'z', 'pivot'], mirror: ['x', 'y', 'z', 'pivot'], scale: ['x', 'y', 'z', 'pivot'], color: ['c'], material: ['m'], name: ['n'] };
+      if (!sigs[name]) throw RunErr(`Unbekannte Methode „.${name}“ (möglich: at, rot, mirror, scale, from, fillet, chamfer, color, material, name)`, node.fn);
+      const a = bindArgs(sigs[name], node.args, env, node);
+      const entry = { op: name === 'move' ? 'at' : name === 'rotate' ? 'rot' : name, node, iter: env.iter || '', argNodes: a.$nodes, args: {} };
+      // pivot=(x, y, z) or pivot=body (origin of its placement): rotate/mirror/scale about that point
+      let pv = null;
+      if (a.pivot != null) {
+        if (a.pivot instanceof Solid) pv = M4.apply(a.pivot.frame, [0, 0, 0]);
+        else if (Array.isArray(a.pivot) && (a.pivot.length === 2 || a.pivot.length === 3)) pv = [num(a.pivot[0], node), num(a.pivot[1], node), a.pivot.length === 3 ? num(a.pivot[2], node) : 0];
+        else throw RunErr(`pivot braucht einen Punkt (x, y, z) oder einen Körper, gefunden: ${typeName(a.pivot)}`, a.$nodes.pivot || node);
+        entry.pivot = pv;
+      }
+      const about = m => pv ? M4.mul(M4.translate(pv[0], pv[1], pv[2]), M4.mul(m, M4.translate(-pv[0], -pv[1], -pv[2]))) : m;
+      if (name === 'at' || name === 'move') {
+        const v = vec3(a, node); entry.args = v;
+        return transformSolid(s, M4.translate(v[0], v[1], v[2]), entry);
+      }
+      if (name === 'rot' || name === 'rotate') {
+        const v = vec3(a, node); entry.args = v;
+        const m = M4.mul(M4.rotZ(v[2]), M4.mul(M4.rotY(v[1]), M4.rotX(v[0])));
+        return transformSolid(s, about(m), entry);
+      }
+      if (name === 'mirror') {
+        const v = norm(vec3(a, node));
+        const m = [1 - 2 * v[0] * v[0], -2 * v[0] * v[1], -2 * v[0] * v[2], 0, -2 * v[1] * v[0], 1 - 2 * v[1] * v[1], -2 * v[1] * v[2], 0, -2 * v[2] * v[0], -2 * v[2] * v[1], 1 - 2 * v[2] * v[2], 0, 0, 0, 0, 1];
+        return transformSolid(s, about(m), entry);
+      }
+      if (name === 'scale') {
+        let v;
+        if (a.y == null && a.z == null && !Array.isArray(a.x)) { const k = num(a.x, node); v = [k, k, k]; } else v = vec3(a, node);
+        if (Math.abs(v[0] - v[1]) > 1e-12 || Math.abs(v[0] - v[2]) > 1e-12) throw RunErr('Nur gleichmäßiges Skalieren ist möglich, z. B. .scale(2)', node);
+        if (!(v[0] > 0)) throw RunErr('Faktor muss größer als 0 sein', node);
+        return transformSolid(s, about(M4.scale(v[0], v[1], v[2])), entry);
+      }
+      const attrs = Object.assign({}, s.attrs);
+      if (name === 'color') attrs.color = parseColor(a.c, node);
+      if (name === 'material') {
+        const m = String(a.m);
+        if (!MATERIALS[m]) throw RunErr(`Unbekannter Werkstoff „${m}“ (bekannt: ${Object.keys(MATERIALS).join(', ')})`, node);
+        attrs.material = m; attrs.materialNode = node;
+      }
+      if (name === 'name') attrs.name = String(a.n);
+      const r = new Solid(s.shape, s.leaves, s.key, attrs, s.frame);
+      return r;
+    }
+    function parseColor(c, node) {
+      if (typeof c === 'string') {
+        if (/^#[0-9a-f]{6}$/i.test(c)) return c;
+        if (/^#[0-9a-f]{3}$/i.test(c)) return '#' + c.slice(1).split('').map(x => x + x).join('');
+        if (COLORS[c.toLowerCase()]) return COLORS[c.toLowerCase()];
+      }
+      if (Array.isArray(c)) return '#' + c.slice(0, 3).map(x => Math.round(Math.max(0, Math.min(1, x)) * 255).toString(16).padStart(2, '0')).join('');
+      throw RunErr('Farbe als "#rrggbb" oder Name (rot, blau, …)', node);
+    }
+
+    // ── builtins
+    function threadOf(v, node) {
+      if (v instanceof Thread) return v;
+      if (typeof v === 'string' && METRIC[v]) return new Thread(v, METRIC[v]);
+      throw RunErr(`Gewindegröße erwartet (z. B. M6; verfügbar: ${Object.keys(METRIC).join(', ')})`, node);
+    }
+    function builtins() {
+      const B = {};
+      const def = (name, sig, impl, doc) => { B[name] = new Builtin(name, sig, impl, doc); };
+      const T = 2000; // through length
+      def('box', ['x', 'y', 'z', 'center', 'chamfer'], (a, node) => {
+        let x = a.x, y = a.y, z = a.z;
+        if (Array.isArray(x)) { [x, y, z] = x; }
+        x = num(x, node); y = num(y == null ? x : y, node); z = num(z == null ? x : z, node);
+        if (!(x > 0 && y > 0 && z > 0)) throw RunErr('Maße müssen größer als 0 sein', node);
+        const c = a.chamfer ? num(a.chamfer, node) : 0;
+        if (c < 0 || c * 2 >= Math.min(x, y, z)) throw RunErr('Fase zu groß', node);
+        return primSolid('box', a, node, () => {
+          const s = G.box(x, y, z, !!a.center);
+          if (!(c > 0)) return s;
+          const es = []; G.explore(s, 'edge', e => es.push(e));
+          try { return G.fillet(s, es, c, true); } finally { del(s, ...es); }
+        }, { dims: [x, y, z], center: !!a.center });
+      }, 'Quader');
+      def('cylinder', ['d', 'h', 'center', 'r', 'fn'], (a, node) => {
+        const d = a.r != null ? 2 * num(a.r, node) : num(a.d, node), h = num(a.h, node);
+        if (!(d > 0 && h > 0)) throw RunErr('Durchmesser und Höhe müssen größer als 0 sein', node);
+        return primSolid('cylinder', a, node, () => G.cyl(d / 2, h, a.center ? -h / 2 : 0), { feature: { type: 'cyl', d, z0: a.center ? -h / 2 : 0, z1: a.center ? h / 2 : h, tol: a.d instanceof Tol ? a.d : null } });
+      }, 'Zylinder');
+      def('cone', ['d1', 'd2', 'h', 'center', 'fn'], (a, node) => {
+        const d1 = num(a.d1, node), d2 = num(a.d2, node), h = num(a.h, node), z0 = a.center ? -h / 2 : 0;
+        if (!(h > 0) || d1 < 0 || d2 < 0 || !(d1 + d2 > 0)) throw RunErr('Durchmesser ≥ 0 und Höhe > 0', node);
+        return primSolid('cone', a, node, () => G.cone(d1 / 2, d2 / 2, h, z0), { feature: { type: 'axis', z0, z1: z0 + h } });
+      }, 'Kegelstumpf');
+      def('sphere', ['d', 'fn', 'r'], (a, node) => {
+        const d = a.r != null ? 2 * num(a.r, node) : num(a.d, node);
+        if (!(d > 0)) throw RunErr('Durchmesser muss größer als 0 sein', node);
+        return primSolid('sphere', a, node, () => G.sphere(d / 2));
+      }, 'Kugel');
+      def('tube', ['d', 'di', 'h', 'fn'], (a, node) => {
+        const d = num(a.d, node), di = num(a.di, node), h = num(a.h, node);
+        if (!(di > 0 && di < d && h > 0)) throw RunErr('0 < Innendurchmesser < Außendurchmesser, Höhe > 0', node);
+        return primSolid('tube', a, node, () => { const o = G.cyl(d / 2, h, 0), i = G.cyl(di / 2, h + 2, -1); try { return G.bool('diff', o, i); } finally { del(o, i); } }, { feature: { type: 'cyl', d: di, z0: 0, z1: h, outer: d } });
+      }, 'Rohr');
+      // points may be given one per argument – path((0,0,0), (50,0,0), r=10) – or as one list
+      const isPt = v => Array.isArray(v) && v.length >= 2 && v.length <= 3 && v.every(x => typeof x === 'number' || x instanceof Tol);
+      const pointsArg = (a, node, named) => {
+        for (const k in a) if (!k.startsWith('$') && !named.includes(k)) throw RunErr(`Unbekannter Parameter „${k}“ (möglich: ${named.join(', ')})`, a.$nodes[k] ? a.$nodes[k].v : node);
+        const L = a.$list;
+        if (L.length === 1) return L[0];
+        if (L.length >= 2 && L.every(isPt)) return L;
+        if (!L.length) throw RunErr('Punkte fehlen, z. B. (0, 0), (10, 0), (10, 5)', node);
+        throw RunErr('Punkte als Tupel angeben: entweder jeder Punkt ein Argument – (0, 0), (10, 0), … – oder alle in einer Liste', node);
+      };
+      const toProfile = (v, node, what) => {
+        if (v instanceof Profile) return v;
+        if (Array.isArray(v) && v.length >= 3 && v.every(p => Array.isArray(p) && p.length >= 2)) {
+          const pts = v.map(p => [num(p[0], node), num(p[1], node)]);
+          if (Math.abs(signedArea2(pts)) < 1e-9) throw RunErr('Die Punkte schließen keine Fläche ein', node);
+          return new Profile([polySegs(pts)]);
+        }
+        throw RunErr(`${what || 'Querschnitt'} erwartet: rect(), circle(), polygon((x, y), …) oder Punkte`, node);
+      };
+      const toPath = (v, node) => {
+        if (v instanceof Path3) return v;
+        if (Array.isArray(v) && v.length >= 2 && v.every(p => Array.isArray(p) && p.length >= 2)) {
+          const pts = v.map(p => [num(p[0], node), num(p[1], node), num(p[2] || 0, node)]);
+          const r = filletPath(pts, 0, false, []);
+          return new Path3(r.segs, r.pts, false, { ctrl: pts });
+        }
+        throw RunErr('Pfad erwartet: path((x, y, z), …, r=…), arc(), helix() oder Punkte', node);
+      };
+      def('extrude', ['points', 'h'], (a, node) => {
+        const prof = toProfile(a.points, node, 'Querschnitt');
+        const h = num(a.h, node);
+        if (!(h > 0)) throw RunErr('Höhe muss größer als 0 sein', node);
+        return primSolid('extrude', { points: prof, h, $env: a.$env, $nodes: a.$nodes }, node, () => G.prism(prof, h), { profile: prof });
+      }, 'Querschnitt extrudieren');
+      def('rect', ['w', 'h', 'center', 'r'], (a, node) => {
+        const w = num(a.w, node), h = a.h == null ? w : num(a.h, node), c = a.center !== false;
+        if (!(w > 0 && h > 0)) throw RunErr('Breite und Höhe müssen größer als 0 sein', node);
+        const x0 = c ? -w / 2 : 0, y0 = c ? -h / 2 : 0, x1 = x0 + w, y1 = y0 + h;
+        const r = a.r ? Math.min(num(a.r, node), w / 2, h / 2) : 0;
+        if (!(r > 0)) return new Profile([polySegs([[x0, y0], [x1, y0], [x1, y1], [x0, y1]])]);
+        const q = r * (1 - Math.SQRT1_2), segs = [];
+        const L = (a2, b2) => { if (Math.hypot(a2[0] - b2[0], a2[1] - b2[1]) > 1e-9) segs.push({ t: 'line', a: a2, b: b2 }); };
+        L([x0 + r, y0], [x1 - r, y0]); segs.push({ t: 'arc', a: [x1 - r, y0], m: [x1 - q, y0 + q], b: [x1, y0 + r] });
+        L([x1, y0 + r], [x1, y1 - r]); segs.push({ t: 'arc', a: [x1, y1 - r], m: [x1 - q, y1 - q], b: [x1 - r, y1] });
+        L([x1 - r, y1], [x0 + r, y1]); segs.push({ t: 'arc', a: [x0 + r, y1], m: [x0 + q, y1 - q], b: [x0, y1 - r] });
+        L([x0, y1 - r], [x0, y0 + r]); segs.push({ t: 'arc', a: [x0, y0 + r], m: [x0 + q, y0 + q], b: [x0 + r, y0] });
+        return new Profile([segs]);
+      }, 'Rechteck-Querschnitt');
+      def('circle', ['d', 'fn', 'r'], (a, node) => {
+        const d = a.r != null ? 2 * num(a.r, node) : num(a.d, node);
+        if (!(d > 0)) throw RunErr('Durchmesser muss größer als 0 sein', node);
+        return new Profile([[{ t: 'circle', c: [0, 0], r: d / 2 }]]);
+      }, 'Kreis-Querschnitt');
+      def('ring', ['d', 'di', 'fn'], (a, node) => {
+        const d = num(a.d, node), di = num(a.di, node);
+        if (!(di > 0 && di < d)) throw RunErr('Innendurchmesser muss zwischen 0 und d liegen', node);
+        return new Profile([[{ t: 'circle', c: [0, 0], r: d / 2 }], [{ t: 'circle', c: [0, 0], r: di / 2 }]]);
+      }, 'Kreisring-Querschnitt');
+      def('polygon', ['...'], (a, node) => toProfile(pointsArg(a, node, []), node), 'Querschnitt aus Punkten');
+      def('path', ['...'], (a, node) => {
+        const raw = pointsArg(a, node, ['r', 'closed']);
+        if (!Array.isArray(raw) || raw.length < 2) throw RunErr('Mindestens zwei Punkte', node);
+        const pts = raw.map(p => [num(p[0], node), num(p[1], node), num(p[2] || 0, node)]);
+        const closed = !!a.closed, r = a.r ? num(a.r, node) : 0;
+        const bends = [];
+        const f = filletPath(pts, r, closed, bends);
+        if (bends.reduced) res.warnings.push({ msg: `Biegeradius auf ${K.formatNum(bends.reduced, 2)} mm verkleinert – Schenkel zu kurz für r = ${K.formatNum(r)}`, s: node.s, e: node.e });
+        return new Path3(f.segs, f.pts, closed, { ctrl: pts, bends });
+      }, 'Pfad');
+      def('arc', ['r', 'angle', 'fn'], (a, node) => {
+        const r = num(a.r, node), ang = a.angle == null ? 360 : num(a.angle, node);
+        if (!(r > 0) || !ang) throw RunErr('Radius > 0 und Winkel ≠ 0', node);
+        const full = Math.abs(Math.abs(ang) - 360) < 1e-9;
+        const n = Math.max(2, Math.ceil(segCount(2 * r, a.fn) * Math.abs(ang) / 360)), pts = [];
+        for (let i = 0; i < (full ? n : n + 1); i++) { const t = ang * i / n * Math.PI / 180; pts.push([r * cosE(t), r * sinE(t), 0]); }
+        const P = t => [r * cosE(t * Math.PI / 180), r * sinE(t * Math.PI / 180), 0];
+        const segs = full ? [{ t: 'circle', c: [0, 0, 0], n: [0, 0, 1], r, x: [1, 0, 0] }] : [{ t: 'arc', a: P(0), m: P(ang / 2), b: P(ang) }];
+        return new Path3(segs, pts, full);
+      }, 'Kreisbogen');
+      def('helix', ['d', 'pitch', 'turns', 'fn'], (a, node) => {
+        const d = num(a.d, node), pt = num(a.pitch, node), tu = num(a.turns, node);
+        if (!(d > 0 && pt > 0 && tu > 0)) throw RunErr('Durchmesser, Steigung und Windungen müssen größer als 0 sein', node);
+        const n = Math.max(8, Math.ceil(24 * tu)), pts = [];
+        if (n > 5000) throw RunErr('Schraubenlinie zu lang', node);
+        for (let i = 0; i <= n; i++) { const t = tu * i / n; pts.push([d / 2 * Math.cos(t * 2 * Math.PI), d / 2 * Math.sin(t * 2 * Math.PI), pt * t]); }
+        // exact helix, one edge per turn: smaller faces keep booleans and hidden-line removal fast
+        const segs = [];
+        for (let u = 0; u < tu - 1e-9; u += 0.5) segs.push({ t: 'helix', c: [0, 0, 0], ax: [0, 0, 1], x: [1, 0, 0], r: d / 2, pitch: pt, hand: 1, u0: u, u1: Math.min(tu, u + 0.5) });
+        return new Path3(segs, pts, false, { axis: [[0, 0, 0], [0, 0, pt * tu]] });
+      }, 'Schraubenlinie');
+      def('sweep', ['profile', 'path', 'round'], (a, node) => {
+        const prof = toProfile(a.profile, node), pth = toPath(a.path, node);
+        const rd = a.round == null || a.round === false ? '' : a.round === true ? 'both' : String(a.round).toLowerCase();
+        const caps = { start: ['both', 'beide', 'start', 'anfang'].includes(rd), end: ['both', 'beide', 'end', 'ende'].includes(rd) };
+        if (rd && !caps.start && !caps.end) throw RunErr('round: true (beide Enden), "start" oder "ende"', node);
+        if (rd && pth.closed) throw RunErr('Ein geschlossener Pfad hat keine Enden zum Abrunden', node);
+        const circ = prof.isCircle();
+        if (rd && !(circ && Math.hypot(circ.c[0], circ.c[1]) < 1e-9)) throw RunErr('Runde Enden gehen nur bei einem vollen Kreisquerschnitt um den Ursprung, z. B. circle(5)', node);
+        return primSolid('sweep', { profile: prof, path: pth, round: rd, $env: a.$env, $nodes: a.$nodes }, node, () => {
+          // start frame: tangent of the first segment, profile y towards world Z (world Y if the path starts vertical)
+          const P = pth.pts, s0 = pth.segs[0];
+          let t0 = norm(sub(P[1], P[0]));
+          if (s0 && s0.t === 'helix') { // exact start tangent of the helix
+            const y = cross(s0.ax, s0.x), th = 2 * Math.PI * s0.u0 * s0.hand;
+            const radial = add(mulS(s0.x, -Math.sin(th)), mulS(y, Math.cos(th)));
+            t0 = norm(add(mulS(radial, 2 * Math.PI * s0.r * s0.hand), mulS(s0.ax, s0.pitch)));
+          }
+          const up = Math.abs(t0[2]) < 0.999 ? [0, 0, 1] : [0, 1, 0];
+          const b = norm(sub(up, mulS(t0, dot(up, t0)))), nn = cross(b, t0);
+          const frame = [P[0], nn, b, t0];
+          let s = G.sweepContour(prof.exact[0], pth, frame);
+          for (const hole of prof.exact.slice(1)) { const h = G.sweepContour(hole, pth, frame), r2 = G.bool('diff', s, h); del(s, h); s = r2; }
+          for (const [on, p] of [[caps.start, pth.start()], [caps.end, pth.end()]]) {
+            if (!on) continue;
+            const sp = G.sphere(circ.r), spm = G.transform(sp, M4.translate(p[0], p[1], p[2])), u = G.bool('union', s, spm);
+            del(sp, spm, s); s = u;
+          }
+          return s;
+        }, { profile: prof, feature: { type: 'path', pts: pth.axis || pth.pts, closed: !pth.axis && pth.closed, bends: pth.bends } });
+      }, 'Austragung');
+      def('revolve', ['...'], (a, node) => {
+        let pts = pointsArg(a, node, ['fn']);
+        if (pts instanceof Profile) pts = pts.contours[0];
+        if (!Array.isArray(pts) || pts.length < 3) throw RunErr('Mindestens 3 Punkte (r, z)', node);
+        pts = pts.map(p => [Math.max(0, num(p[0], node)), num(p[1], node)]);
+        let z0 = Infinity, z1 = -Infinity; for (const p of pts) { z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); }
+        return primSolid('revolve', { points: JSON.stringify(pts), fn: a.fn, $env: a.$env, $nodes: a.$nodes }, node, () => G.revolvePts(pts), { feature: { type: 'axis', z0, z1 } });
+      }, 'Drehkörper');
+
+      // ── standard features (tools are cylinders/cones that reach 1 mm above the opening)
+      def('hole', ['size', 'depth', 'fit', 'tip', 'chamfer'], (a, node) => {
+        let d, label, thr = null;
+        if (a.size instanceof Thread || typeof a.size === 'string') {
+          thr = threadOf(a.size, node);
+          const cls = a.fit == null ? 1 : FIT_CLASS[String(a.fit)];
+          if (cls == null) throw RunErr('fit: "fein", "mittel" oder "grob" (ISO 273)', node);
+          d = thr.clr[cls];
+          label = `${thr.name} ${['fein', 'mittel', 'grob'][cls]}`;
+        } else d = num(a.size, node);
+        if (!(d > 0)) throw RunErr('Durchmesser muss größer als 0 sein', node);
+        const through = a.depth == null;
+        const depth = through ? T : num(a.depth, node);
+        const tip = !through && a.tip !== false && a.tip !== 0;
+        const ch = a.chamfer ? num(a.chamfer, node) : 0;
+        return primSolid('hole', a, node, () => drillShape(d, depth, tip, ch), {
+          feature: { type: 'cyl', hole: true, d, z0: -depth, z1: 0, through, tip, tol: a.size instanceof Tol ? a.size : null, std: label ? 'ISO 273' : null, stdLabel: label, chamfer: ch || null },
+        });
+      }, 'Bohrung');
+      def('thread', ['size', 'depth', 'drill', 'chamfer'], (a, node) => {
+        const t = threadOf(a.size, node);
+        const through = a.depth == null;
+        const depth = through ? T : num(a.depth, node);
+        const drill = through ? T : (a.drill != null ? num(a.drill, node) : depth + 3 * t.P);
+        const ch = a.chamfer == null ? 0 : a.chamfer === true ? (t.d - t.tap) / 2 + 0.1 : num(a.chamfer, node);
+        return primSolid('thread', a, node, () => drillShape(t.tap, drill, !through, ch), {
+          feature: { type: 'cyl', hole: true, d: t.tap, z0: -drill, z1: 0, through, tip: !through, thread: { name: t.name, d: t.d, P: t.P, depth: through ? null : depth }, chamfer: ch || null },
+        });
+      }, 'Gewindebohrung');
+      def('cbore', ['size', 'depth'], (a, node) => {
+        const t = threadOf(a.size, node);
+        const through = a.depth == null;
+        const depth = through ? T : num(a.depth, node);
+        const d = t.clr[1];
+        return primSolid('cbore', a, node, () => {
+          const dr = drillShape(d, depth, !through, 0), cb = G.cyl(t.cb.d / 2, t.cb.t + 1, -t.cb.t);
+          try { return G.bool('union', dr, cb); } finally { del(dr, cb); }
+        }, { feature: { type: 'cyl', hole: true, d, z0: -depth, z1: 0, through, tip: !through, cbore: { d: t.cb.d, t: t.cb.t, std: 'DIN 974-1', for: `ISO 4762 ${t.name}` } } });
+      }, 'Senkbohrung');
+      const hexPrism = (s, h, z0) => { const r = s / Math.sqrt(3), pts = []; for (let i = 0; i < 6; i++) pts.push([r * Math.cos(i * Math.PI / 3), r * Math.sin(i * Math.PI / 3)]); const p = G.prism(new Profile([polySegs(pts)]), h); if (!z0) return p; const q = G.transform(p, M4.translate(0, 0, z0)); del(p); return q; };
+      def('screw', ['size', 'l'], (a, node) => {
+        const t = threadOf(a.size, node), l = num(a.l, node), h = t.shcs;
+        if (!(l > 0)) throw RunErr('Länge muss größer als 0 sein', node);
+        return primSolid('screw', a, node, () => {
+          const head = G.cyl(h.dk / 2, h.k, 0), hex = hexPrism(h.s, h.t + 1, h.k - h.t), shank = G.cyl(t.d / 2, l + 0.001, -l);
+          const hd = G.bool('diff', head, hex), r = G.bool('union', hd, shank);
+          del(head, hex, shank, hd); return r;
+        }, { norm: { std: 'ISO 4762', designation: `Zylinderschraube ISO 4762 – ${t.name} × ${K.formatNum(l)} – 8.8`, verify: true }, feature: { type: 'axis', z0: -l, z1: h.k } });
+      }, 'Zylinderschraube');
+      def('nut', ['size'], (a, node) => {
+        const t = threadOf(a.size, node);
+        return primSolid('nut', a, node, () => { const p = hexPrism(t.nut.s, t.nut.m, 0), c = G.cyl(t.d / 2, t.nut.m + 2, -1); try { return G.bool('diff', p, c); } finally { del(p, c); } },
+          { norm: { std: 'ISO 4032', designation: `Sechskantmutter ISO 4032 – ${t.name} – 8`, verify: true }, feature: { type: 'axis', z0: 0, z1: t.nut.m } });
+      }, 'Sechskantmutter');
+      def('washer', ['size'], (a, node) => {
+        const t = threadOf(a.size, node), w = t.washer;
+        return primSolid('washer', a, node, () => { const o = G.cyl(w.d2 / 2, w.h, 0), i = G.cyl(w.d1 / 2, w.h + 2, -1); try { return G.bool('diff', o, i); } finally { del(o, i); } },
+          { norm: { std: 'ISO 7089', designation: `Scheibe ISO 7089 – ${K.formatNum(t.d)} – 200 HV`, verify: true }, feature: { type: 'axis', z0: 0, z1: w.h } });
+      }, 'Scheibe');
+
+      // ── combinators
+      def('union', ['...'], (a, node) => unionAll(a.$list, node), 'Vereinigung');
+      def('diff', ['...'], (a, node) => { const [first, ...rest] = a.$list.flat(Infinity); if (!(first instanceof Solid)) throw RunErr('diff(körper, …)', node); return rest.length ? boolean('diff', first, unionAll(rest, node), node) : first; }, 'Differenz');
+      def('intersect', ['...'], (a, node) => { const l = a.$list.flat(Infinity); let r = l[0]; for (let i = 1; i < l.length; i++) r = boolean('intersect', r, l[i], node); return r; }, 'Schnitt');
+      def('linear', ['solid', 'n', 'step'], (a, node) => {
+        const n = Math.round(num(a.n, node)), st = a.step; const v = [num(st[0] || 0, node), num(st[1] || 0, node), num(st[2] || 0, node)];
+        const l = []; for (let i = 0; i < n; i++) l.push(transformSolid(a.solid, M4.translate(v[0] * i, v[1] * i, v[2] * i), null));
+        return unionAll(l, node);
+      }, 'Lineares Muster');
+      def('polar', ['solid', 'n', 'angle'], (a, node) => {
+        const n = Math.round(num(a.n, node)), ang = a.angle == null ? 360 : num(a.angle, node);
+        const stepA = Math.abs(ang - 360) < 1e-9 ? 360 / n : ang / Math.max(1, n - 1);
+        const l = []; for (let i = 0; i < n; i++) l.push(transformSolid(a.solid, M4.rotZ(stepA * i), null));
+        return unionAll(l, node);
+      }, 'Kreismuster');
+
+      // ── numbers
+      const m1 = (name, f, doc) => def(name, ['x'], (a, node) => f(num(a.x, node)), doc);
+      const D = Math.PI / 180;
+      m1('sin', x => Math.sin(x * D)); m1('cos', x => Math.cos(x * D)); m1('tan', x => Math.tan(x * D));
+      m1('asin', x => Math.asin(x) / D); m1('acos', x => Math.acos(x) / D); m1('atan', x => Math.atan(x) / D);
+      m1('sqrt', Math.sqrt); m1('abs', Math.abs); m1('floor', Math.floor); m1('ceil', Math.ceil);
+      def('round', ['x', 'digits'], (a, node) => { const k = 10 ** (a.digits ? num(a.digits, node) : 0); return Math.round(num(a.x, node) * k) / k; });
+      def('min', ['...'], (a, node) => Math.min(...a.$list.flat().map(x => num(x, node))));
+      def('max', ['...'], (a, node) => Math.max(...a.$list.flat().map(x => num(x, node))));
+      def('atan2', ['y', 'x'], (a, node) => Math.atan2(num(a.y, node), num(a.x, node)) / D);
+      def('len', ['x'], (a, node) => Array.isArray(a.x) || typeof a.x === 'string' ? a.x.length : 0);
+      def('range', ['n'], (a, node) => { const n = Math.round(num(a.n, node)); if (n > 10000) throw RunErr('Bereich zu groß', node); return Array.from({ length: n }, (_, i) => i); });
+      def('tol', ['v', 'code'], (a, node) => {
+        const v = num(a.v, node), code = String(a.code);
+        const lim = K.iso286(v, code);
+        if (!lim) throw RunErr(`Toleranzklasse „${code}“ für ${K.formatNum(v)} mm nicht in der Tabelle (ISO 286, bis 120 mm; H, G, F, JS / h, g, f, js, k, n, p; IT5–IT13)`, node);
+        return new Tol(v, code, lim);
+      }, 'Maß mit ISO-286-Toleranzklasse, z. B. tol(10, "H7")');
+      def('thread_info', ['size'], (a, node) => threadOf(a.size, node));
+      B.pi = Math.PI;
+      return B;
+    }
+
+    function drillShape(d, depth, tip, ch) {
+      const r = d / 2;
+      let s = G.cyl(r, depth + 1, -depth);
+      const fuse = t => { const u = G.bool('union', s, t); del(s, t); s = u; };
+      if (tip) { const th = r / Math.tan(59 * Math.PI / 180); fuse(G.cone(0, r, th + 0.001, -depth - th)); }
+      if (ch > 0) fuse(G.cone(r, r + ch + 1, ch + 1, -ch));
+      return s;
+    }
+
+    // ── statements
+    const env = { vars: new Map(), parent: null, iter: '' };
+    const paramDefs = new Map();
+    let partNo = 0;
+    for (const st of ast.body) {
+      try {
+        if (st.k === 'param') {
+          let v = evalNode(st.v, env);
+          let range = null;
+          if (st.range) {
+            if (st.range.k === 'range') range = [num(evalNode(st.range.a, env), st.range.a), num(evalNode(st.range.b, env), st.range.b)];
+          }
+          if (opts.params && st.name in opts.params) v = opts.params[st.name];
+          env.vars.set(st.name, v);
+          const label = lineComment(src, st.e);
+          const p = { name: st.name, value: v, node: st.v, range, label, s: st.s, e: st.e, isThread: v instanceof Thread, isNum: typeof v === 'number' || v instanceof Tol };
+          res.params.push(p);
+          paramDefs.set(st.name, p);
+        } else if (st.k === 'let') {
+          env.vars.set(st.name, evalNode(st.v, env));
+        } else if (st.k === 'meta') {
+          const v = evalNode(st.v, env);
+          res.meta[st.name] = typeof v === 'number' ? K.formatNum(v) : String(v);
+          res.metaNodes[st.name] = st;
+        } else if (st.k === 'fn') {
+          env.vars.set(st.name, new Fn(st.name, st.params, st.body, env));
+        } else if (st.k === 'part' || st.k === 'expr') {
+          let v = evalNode(st.v, env);
+          if (Array.isArray(v) && v.length && v.flat(Infinity).every(x => x instanceof Solid)) v = unionAll(v, st);
+          if (!(v instanceof Solid)) {
+            if (st.k === 'part') throw RunErr(`Teil braucht einen Körper, gefunden: ${typeName(v)}`, st.v);
+            res.notes.push({ s: st.s, e: st.e, text: '= ' + show(v) });
+            continue;
+          }
+          partNo++;
+          res.parts.push({ name: st.k === 'part' ? st.name : (v.attrs.name || `Teil ${partNo}`), stmt: st, solid: v, attrs: v.attrs });
+        }
+      } catch (e) {
+        if (!e.p3s) { e.s = st.s; e.e = st.e; }
+        res.errors.push({ msg: e.message, s: e.s, e: e.e, fix: e.fix || null });
+      }
+    }
+    res.paramDefs = paramDefs;
+    res.env = env;
+    // finalize parts: meshes, leaves. Cached leaves may hold nodes of an older AST with identical
+    // spans; remap them so parent links are current.
+    const callMap = new Map();
+    (function walk(n) {
+      if (!n || typeof n !== 'object') return;
+      if (Array.isArray(n)) { n.forEach(walk); return; }
+      if (n.k === 'call') callMap.set(n.s + ':' + n.e, n);
+      for (const key of ['body', 'v', 'range', 'a', 'b', 'c', 'fn', 'obj', 'i', 'items', 'it']) if (n[key] && typeof n[key] === 'object') walk(n[key]);
+      if (n.args) n.args.forEach(x => walk(x.v));
+      if (n.params) n.params.forEach(x => x.def && walk(x.def));
+    })(ast);
+    const remap = n => callMap.get(n.s + ':' + n.e) || n;
+    const leafIndex = new Map();
+    res.parts.forEach((part, pi) => {
+      const s = part.solid;
+      const mat = part.attrs.material ? MATERIALS[part.attrs.material] : null;
+      part.color = part.attrs.color || (mat ? mat.color : '#9aa7b8');
+      part.material = part.attrs.material || null;
+      part.density = mat ? mat.rho : null;
+      part.leaves = [];
+      for (const l of s.leaves) {
+        let id = leafIndex.get(l);
+        if (id == null) {
+          id = res.leaves.length; leafIndex.set(l, id);
+          l.node = remap(l.node);
+          l.chain = l.chain.map(c => Object.assign({}, c, { node: remap(c.node) }));
+          res.leaves.push(Object.assign(l, { id, part: pi }));
+        }
+        part.leaves.push(l);
+      }
+      if (!s.shape) { res.errors.push({ msg: `Teil „${part.name}“ ist leer`, s: part.stmt.s, e: part.stmt.e }); part.empty = true; return; }
+      let mc = meshCache.get(s.key);
+      if (!mc) {
+        try {
+          const u = G.unify(s.shape), shape = u || s.shape;
+          const localIdx = new Map(s.leaves.map((l, i) => [l, i]));
+          const mesh = partMesh(shape, s.leaves, localIdx);
+          const props = Object.assign(G.props(shape), { bbox: mesh.bbox, tris: mesh.tri.length / 3 });
+          mc = { shape, mesh, props };
+          meshCache.set(s.key, mc);
+          if (meshCache.size > 40) { const k0 = meshCache.keys().next().value; const old = meshCache.get(k0); meshCache.delete(k0); trash.push({ shape: old.shape }); }
+        } catch (e) { res.errors.push({ msg: 'Auswertung des Teils fehlgeschlagen: ' + occMsg(e), s: part.stmt.s, e: part.stmt.e }); part.empty = true; return; }
+      }
+      part.shape = mc.shape;
+      part.mesh = Object.assign({}, mc.mesh, { triLeaf: Int32Array.from(mc.mesh.triLeaf, i => i >= 0 ? leafIndex.get(s.leaves[i]) : -1) });
+      part.props = Object.assign({}, mc.props);
+      part.props.watertight = part.props.valid;
+      part.props.mass = part.density ? part.props.volume / 1000 * part.density : null;
+    });
+    res.parts = res.parts.filter(p => !p.empty);
+    const live = new Set(); for (const p of res.parts) { live.add(p.shape); live.add(p.solid.shape); }
+    for (const v of meshCache.values()) live.add(v.shape);
+    sweepTrash(new Set([...live, ...lastLive])); lastLive = live;
+    res.time = Date.now() - t0;
+    return res;
+  }
+  return { run, cache, clearCache: () => { for (const v of cache.values()) trash.push(v); cache.clear(); for (const v of meshCache.values()) trash.push({ shape: v.shape }); meshCache.clear(); } };
+}
+
+function closestName(name, cands) {
+  const lev = (a, b) => { const d = Array.from({ length: a.length + 1 }, (_, i) => [i]); for (let j = 1; j <= b.length; j++) d[0][j] = j; for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1].toLowerCase() === b[j - 1].toLowerCase() ? 0 : 1)); return d[a.length][b.length]; };
+  let best = null, bd = Infinity;
+  for (const c of cands) { const d = lev(name, c); if (d < bd) { bd = d; best = c; } }
+  return bd <= Math.max(1, Math.floor(name.length / 3)) ? best : null;
+}
+function show(v) {
+  if (v instanceof Profile) return `Querschnitt (${v.contours.length > 1 ? v.contours.length - 1 + ' Aussparung(en), ' : ''}Fläche ${K.formatNum(v.area(), 2)} mm²)`;
+  if (v instanceof Path3) return `Pfad (${v.pts.length} Punkte, Länge ${K.formatNum(v.length(), 2)} mm${v.closed ? ', geschlossen' : ''})`;
+  if (v instanceof Tol) return v.toString();
+  if (typeof v === 'number') return K.formatNum(v, 4);
+  if (Array.isArray(v)) return v.length && v.length <= 4 && v.every(x => typeof x === 'number' || x instanceof Tol) ? '(' + v.map(show).join(', ') + ')' : '[' + v.map(show).join(', ') + ']';
+  if (v instanceof Thread) return `${v.name} (P ${v.P}, Kernloch ${v.tap})`;
+  if (typeof v === 'string') return JSON.stringify(v);
+  return String(v);
+}
+function lineComment(src, pos) {
+  let i = pos;
+  while (i < src.length && src[i] !== '\n') {
+    if (src[i] === '#') return src.slice(i + 1, src.indexOf('\n', i) < 0 ? src.length : src.indexOf('\n', i)).trim();
+    if (src[i] === '/' && src[i + 1] === '/') return src.slice(i + 2, src.indexOf('\n', i) < 0 ? src.length : src.indexOf('\n', i)).trim();
+    i++;
+  }
+  return '';
+}
+
+// ───────────────────────────── display mesh, face attribution, edges, HLR ─────────────────────────────
+const localCache = new WeakMap(); // local shape → { sigs, bbox }
+function localInfo(shape) {
+  let c = localCache.get(shape);
+  if (!c) {
+    const sigs = [];
+    G.explore(shape, 'face', f => { sigs.push(G.faceSig(f)); del(f); });
+    c = { sigs, bbox: G.bbox(shape) };
+    localCache.set(shape, c);
+  }
+  return c;
+}
+function xfBox(bb, m) {
+  if (!bb) return null;
+  const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < 8; i++) { const p = M4.apply(m, [i & 1 ? bb.max[0] : bb.min[0], i & 2 ? bb.max[1] : bb.min[1], i & 4 ? bb.max[2] : bb.min[2]]); for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], p[k]); mx[k] = Math.max(mx[k], p[k]); } }
+  return { min: mn, max: mx };
+}
+function partMesh(shape, leaves, leafIndex) {
+  const bb = G.bbox(shape);
+  const size = bb ? Math.max(1, len(sub(bb.max, bb.min))) : 1;
+  const defl = Math.min(0.5, Math.max(0.004, size * 0.0012));
+  const m = G.mesh(shape, defl);
+  const tol = Math.max(1e-5, size * 1e-7) * 50;
+  // world-space signatures of every element's faces
+  const L = leaves.map(l => {
+    let sigs, wbb;
+    if (l.local) { const li = localInfo(l.local); sigs = li.sigs.map(s => sigXf(s, l.M)); wbb = xfBox(li.bbox, l.M); }
+    else { sigs = (l.localSigs || []).map(s => sigXf(s, l.M)); wbb = null; }
+    return { l, id: leafIndex.get(l), sigs, wbb };
+  });
+  const inBox = (q, b) => !b || (q[0] >= b.min[0] - tol * 10 && q[0] <= b.max[0] + tol * 10 && q[1] >= b.min[1] - tol * 10 && q[1] <= b.max[1] + tol * 10 && q[2] >= b.min[2] - tol * 10 && q[2] <= b.max[2] + tol * 10);
+  // edges not drawn as lines: seams of closed faces, and smooth joints between free-form faces of the
+  // same kind (e.g. the per-turn faces of a swept spring). Tangent edges between different surfaces
+  // (fillet boundaries) stay visible, as in common CAD practice.
+  const faceSigs = new Map(), seam = new Set(), keep = [], edgeFaces = new Map();
+  try { oc.BRepLib.EncodeRegularity(shape, 1e-6); } catch (e) { /* no smooth-edge detection */ }
+  G.explore(shape, 'face', (f, h) => {
+    const sig = G.faceSig(f);
+    faceSigs.set(h, sig); keep.push(f);
+    G.explore(f, 'edge', e => {
+      const eh = hashOf(e);
+      try { if (oc.BRep_Tool.IsClosed(e, f)) seam.add(eh); } catch (er) { /* ignore */ }
+      let r = edgeFaces.get(eh);
+      if (!r) { edgeFaces.set(eh, r = { e, f: [], t: [] }); keep.push(e); } else del(e);
+      if (!r.f.some(g => g.IsSame(f))) { r.f.push(f); r.t.push(sig.t); }
+    });
+  });
+  for (const [eh, r] of edgeFaces) {
+    if (r.f.length !== 2 || r.t[0] !== 'other' || r.t[1] !== 'other') continue;
+    try { if (oc.BRep_Tool.Continuity(r.e, r.f[0], r.f[1]) !== oc.GeomAbs_Shape.GeomAbs_C0) seam.add(eh); } catch (er) { /* ignore */ }
+  }
+  del(...keep);
+  const nTri = m.tri.length / 3, triLeaf = new Int32Array(nTri).fill(-1);
+  const P = i => [m.pos[i * 3], m.pos[i * 3 + 1], m.pos[i * 3 + 2]];
+  for (let g = 0; g < m.groups.length; g += 3) {
+    const start = m.groups[g], count = m.groups[g + 1], h = m.groups[g + 2];
+    if (!count) continue;
+    const sig = faceSigs.get(h);
+    const q = mulS(add(add(P(m.tri[start]), P(m.tri[start + 1])), P(m.tri[start + 2])), 1 / 3);
+    let pick = -1;
+    const cands = L.filter(x => x.sigs.some(s => sigMatch(sig, s, tol)));
+    const inside = cands.filter(x => inBox(q, x.wbb));
+    if (inside.length) pick = inside[0].id; else if (cands.length) pick = cands[0].id;
+    if (pick < 0) { // free-form faces (sweeps) or no analytic match: smallest element box around the face, bodies first
+      let best = Infinity;
+      for (const x of L) {
+        if (!x.wbb || !inBox(q, x.wbb)) continue;
+        const v = (x.wbb.max[0] - x.wbb.min[0] + 1e-9) * (x.wbb.max[1] - x.wbb.min[1] + 1e-9) * (x.wbb.max[2] - x.wbb.min[2] + 1e-9) * (x.l.sign > 0 ? 1 : 1e6) * (sig && sig.t === 'other' && !x.sigs.some(s => s.t === 'other') ? 1e3 : 1);
+        if (v < best) { best = v; pick = x.id; }
+      }
+    }
+    for (let t = start / 3; t < (start + count) / 3; t++) triLeaf[t] = pick;
+  }
+  // welded indexed mesh (exports, picking)
+  const Q = 1e5, vmap = new Map(), verts = [], remap = new Uint32Array(m.pos.length / 3);
+  for (let i = 0; i < m.pos.length / 3; i++) {
+    const p = P(i), k = Math.round(p[0] * Q) + ',' + Math.round(p[1] * Q) + ',' + Math.round(p[2] * Q);
+    let j = vmap.get(k); if (j == null) { j = verts.length; vmap.set(k, j); verts.push(p); }
+    remap[i] = j;
+  }
+  const tri = new Uint32Array(m.tri.length), triN = [];
+  for (let t = 0; t < nTri; t++) {
+    for (let k = 0; k < 3; k++) tri[t * 3 + k] = remap[m.tri[t * 3 + k]];
+    const a = P(m.tri[t * 3]), b = P(m.tri[t * 3 + 1]), c = P(m.tri[t * 3 + 2]);
+    triN.push(norm(cross(sub(b, a), sub(c, a))));
+  }
+  // expanded arrays for the GPU
+  const pos = new Float32Array(nTri * 9), nrm = new Float32Array(nTri * 9);
+  for (let t = 0; t < nTri; t++) for (let k = 0; k < 3; k++) { const i = m.tri[t * 3 + k]; for (let c = 0; c < 3; c++) { pos[(t * 3 + k) * 3 + c] = m.pos[i * 3 + c]; nrm[(t * 3 + k) * 3 + c] = m.nrm[i * 3 + c]; } }
+  // edges (without seams) as polylines and line segments
+  const em = G.edgeMesh(shape, defl), edges = [], seg = [];
+  for (let g = 0; g < em.groups.length; g += 3) {
+    const start = em.groups[g], count = em.groups[g + 1], h = em.groups[g + 2];
+    if (seam.has(h) || count < 2) continue;
+    const pts = [];
+    for (let i = start; i < start + count; i++) pts.push([em.lines[i * 3], em.lines[i * 3 + 1], em.lines[i * 3 + 2]]);
+    for (let i = 0; i < pts.length - 1; i++) seg.push(...pts[i], ...pts[i + 1]);
+    let Lsum = 0; for (let i = 1; i < pts.length; i++) Lsum += len(sub(pts[i], pts[i - 1]));
+    let acc = 0, mid = pts[0];
+    for (let i = 1; i < pts.length; i++) { const d = len(sub(pts[i], pts[i - 1])); if (acc + d >= Lsum / 2) { mid = lerp(pts[i - 1], pts[i], d ? (Lsum / 2 - acc) / d : 0); break; } acc += d; }
+    edges.push({ hash: h, pts, mid, length: Lsum });
+  }
+  return { verts, tri, triLeaf, triN, pos, nrm, lines: new Float32Array(seg), edges, bbox: bb, watertight: true, openEdges: 0 };
+}
+// hidden-line projection (exact): visible and hidden edges as 2D polylines in the view basis (r, u)
+K.hlr = function (shape, d, up, hidden) {
+  const z = zone();
+  try {
+    const r = norm(cross(d, up));
+    try { oc.BRepLib.EncodeRegularity(shape, 1e-6); } catch (e) { /* tangent edges then count as sharp */ }
+    const algo = z(new oc.HLRBRep_Algo());
+    algo.Add(shape, 0);
+    const proj = z(new oc.HLRAlgo_Projector(G.ax2(z, [0, 0, 0], mulS(d, -1), r)));
+    algo.Projector(proj); algo.Update(); algo.Hide();
+    const ex = z(new oc.HLRBRep_HLRToShape(algo));
+    // Projected edges keep their exact type where the drawing formats can carry it:
+    // lines → segments, circles/arcs → {cx, cy, r, a0, a1} (degrees, counter-clockwise),
+    // ellipses → {cx, cy, mx, my, ratio, u0, u1} (DXF convention), B-splines → {deg, knots, poles, weights},
+    // anything else → one fine polyline per edge.
+    const take = (sh, out, arcs, curves, ellipses, splines) => {
+      if (!sh || sh.IsNull()) { del(sh); return; }
+      G.explore(sh, 'edge', e => {
+        const z2 = zone();
+        try {
+          const a = z2(new oc.BRepAdaptor_Curve(e)), f = a.FirstParameter(), l = a.LastParameter();
+          const ty = a.GetType(), T = oc.GeomAbs_CurveType;
+          const P = t => { const p = z2(a.Value(t)); return [p.X(), p.Y()]; };
+          if (ty === T.GeomAbs_Circle) {
+            const c = z2(a.Circle()), loc = z2(c.Location()), ax = z2(c.Axis()), dz = z2(ax.Direction()).Z();
+            const cx = loc.X(), cy = loc.Y(), r = c.Radius();
+            if (r > 1e-9) {
+              const ang = q => Math.atan2(q[1] - cy, q[0] - cx) * 180 / Math.PI;
+              if (Math.abs(l - f) >= 2 * Math.PI - 1e-7) { arcs.push({ cx, cy, r, a0: 0, a1: 360 }); return; }
+              let a0 = ang(P(f)), a1 = ang(P(l));
+              if (dz < 0) { const t = a0; a0 = a1; a1 = t; }
+              while (a1 <= a0) a1 += 360;
+              arcs.push({ cx, cy, r, a0, a1 });
+              return;
+            }
+          }
+          if (ty === T.GeomAbs_Line) { const p0 = P(f), p1 = P(l); out.push([p0[0], p0[1], p1[0], p1[1]]); return; }
+          if (ty === T.GeomAbs_Ellipse) {
+            // P(u) = C + a·cos u·X + b·sin u·Y with Y = axis × X; in the drawing plane (normal +Z)
+            // DXF uses Y' = Z × X, so a mirrored ellipse (axis −Z) runs over −u.
+            const el = z2(a.Ellipse()), loc = z2(el.Location()), xd = z2(z2(el.XAxis()).Direction()), dz = z2(z2(el.Axis()).Direction()).Z();
+            const A = el.MajorRadius(), Bm = el.MinorRadius();
+            if (A > 1e-9) {
+              let u0 = dz < 0 ? -l : f, u1 = dz < 0 ? -f : l;
+              const TAU = 2 * Math.PI;
+              u0 = ((u0 % TAU) + TAU) % TAU; u1 = u0 + Math.abs(l - f);
+              ellipses.push({ cx: loc.X(), cy: loc.Y(), mx: xd.X() * A, my: xd.Y() * A, ratio: Bm / A, u0, u1, full: Math.abs(l - f) >= TAU - 1e-7 });
+              return;
+            }
+          }
+          if (ty === T.GeomAbs_BSplineCurve) {
+            const c = a.BSpline();
+            const same = Math.abs(c.FirstParameter() - f) < 1e-9 && Math.abs(c.LastParameter() - l) < 1e-9;
+            if (same && !c.IsPeriodic()) {
+              const np = c.NbPoles(), poles = [];
+              for (let i = 1; i <= np; i++) { const q = z2(c.Pole(i)); poles.push([q.X(), q.Y()]); }
+              if (c.Degree() === 1) { curves.push(poles); return; } // a degree-1 B-spline is exactly its control polygon
+              const knots = [];
+              for (let i = 1; i <= c.NbKnots(); i++) { const k = c.Knot(i); for (let m = c.Multiplicity(i); m > 0; m--) knots.push(k); }
+              let weights = null;
+              if (c.IsRational()) { weights = []; for (let i = 1; i <= np; i++) weights.push(c.Weight(i)); }
+              splines.push({ deg: c.Degree(), knots, poles, weights });
+              return;
+            }
+          }
+          const n = Math.max(16, Math.min(360, Math.ceil(Math.abs(l - f) * 24))), pts = [];
+          for (let i = 0; i <= n; i++) pts.push(P(f + (l - f) * i / n));
+          curves.push(pts);
+        } finally { z2.free(); del(e); }
+      });
+      del(sh);
+    };
+    const V = { segs: [], arcs: [], curves: [], ellipses: [], splines: [] }, Hd = { segs: [], arcs: [], curves: [], ellipses: [], splines: [] };
+    const tk = (sh, o) => take(sh, o.segs, o.arcs, o.curves, o.ellipses, o.splines);
+    tk(ex.VCompound(), V); tk(ex.OutLineVCompound(), V);
+    if (hidden) { tk(ex.HCompound(), Hd); tk(ex.OutLineHCompound(), Hd); }
+    return { vis: V.segs, hid: Hd.segs, visArcs: V.arcs, hidArcs: Hd.arcs, visCurves: V.curves, hidCurves: Hd.curves,
+      visEllipses: V.ellipses, hidEllipses: Hd.ellipses, visSplines: V.splines, hidSplines: Hd.splines };
+  } finally { z.free(); }
+};
+// binary B-rep (OCCT BinTools) to hand a shape to another OCCT instance, e.g. the drawing worker
+K.shapeToBin = function (shape) {
+  const path = '/pw3d-shape-' + Math.random().toString(36).slice(2) + '.bin';
+  const z = zone();
+  try { oc.BinTools.Write(shape, path, PR(z)); return oc.FS.readFile(path); }
+  finally { try { oc.FS.unlink(path); } catch (e) { /* ignore */ } z.free(); }
+};
+K.shapeFromBin = function (bytes) {
+  const path = '/pw3d-shape-' + Math.random().toString(36).slice(2) + '.bin';
+  const z = zone();
+  try {
+    oc.FS.writeFile(path, bytes);
+    const sh = new oc.TopoDS_Shape();
+    if (!oc.BinTools.Read(sh, path, PR(z))) { del(sh); throw new Error('B-Rep konnte nicht gelesen werden'); }
+    return sh;
+  } finally { try { oc.FS.unlink(path); } catch (e) { /* ignore */ } z.free(); }
+};
+K.freeShape = s => del(s);
+K.toSTEP = function (parts) {
+  const z = zone();
+  try {
+    const w = z(new oc.STEPControl_Writer());
+    for (const p of parts) w.Transfer(p.shape, oc.STEPControl_StepModelType.STEPControl_AsIs, true, PR(z));
+    const path = '/pw3d-export.step';
+    w.Write(path);
+    const txt = oc.FS.readFile(path, { encoding: 'utf8' });
+    try { oc.FS.unlink(path); } catch (e) { /* ignore */ }
+    return txt;
+  } finally { z.free(); }
+};
+K.leafMesh = function (leaf) { // world-space display mesh of one element (ghost of a selected element)
+  const w = K.leafWorldShape(leaf);
+  if (!w) return null;
+  const bb = G.bbox(w), size = bb ? len(sub(bb.max, bb.min)) : 1;
+  const m = G.mesh(w, Math.min(0.5, Math.max(0.01, size * 0.002)));
+  const em = G.edgeMesh(w, Math.min(0.5, Math.max(0.01, size * 0.002)));
+  const pos = new Float32Array(m.tri.length * 3);
+  for (let i = 0; i < m.tri.length; i++) for (let c = 0; c < 3; c++) pos[i * 3 + c] = m.pos[m.tri[i] * 3 + c];
+  const seg = [];
+  for (let g = 0; g < em.groups.length; g += 3) { const s0 = em.groups[g], n = em.groups[g + 1]; for (let i = s0; i < s0 + n - 1; i++) seg.push(em.lines[i * 3], em.lines[i * 3 + 1], em.lines[i * 3 + 2], em.lines[i * 3 + 3], em.lines[i * 3 + 4], em.lines[i * 3 + 5]); }
+  return { pos, lines: new Float32Array(seg), bbox: bb };
+};
+// ───────────────────────────── source edits (bidirectional editing) ─────────────────────────────
+// Edits: [{s, e, text}] applied right-to-left.
+K.applyEdits = function (src, edits) {
+  const es = edits.slice().sort((a, b) => b.s - a.s);
+  let out = src;
+  for (const ed of es) out = out.slice(0, ed.s) + ed.text + out.slice(ed.e);
+  return out;
+};
+function nodeText(src, n) { return src.slice(n.s, n.e); }
+function fmtUnit(v, unit) {
+  if (unit && UNITS[unit] && unit !== 'deg') return K.formatNum(v / UNITS[unit]) + unit;
+  if (unit === 'deg') return K.formatNum(v) + 'deg';
+  return K.formatNum(v);
+}
+// change the numeric value of an expression node by delta; returns {edits, note}
+function numericEdit(res, node, delta, valueNow) {
+  const src = res.src;
+  if (Math.abs(delta) < 1e-12) return { edits: [] };
+  if (node.k === 'num') return { edits: [{ s: node.s, e: node.e, text: fmtUnit(node.v + delta, node.unit) }] };
+  if (node.k === 'un' && node.op === '-' && node.a.k === 'num') return { edits: [{ s: node.s, e: node.e, text: K.formatNum(-node.a.v + delta) }] };
+  if (node.k === 'paren') return numericEdit(res, node.a, delta, valueNow);
+  if (node.k === 'id' && res.paramDefs && res.paramDefs.has(node.name)) {
+    const p = res.paramDefs.get(node.name);
+    if (p.isNum) {
+      const r = numericEdit(res, p.node, delta, +p.value);
+      r.note = `Parameter „${node.name}“ geändert (wirkt überall, wo er verwendet wird)`;
+      r.param = node.name;
+      return r;
+    }
+  }
+  if (node.k === 'bin' && (node.op === '+' || node.op === '-') && node.b.k === 'num') {
+    const cur = node.op === '+' ? node.b.v : -node.b.v;
+    const nv = cur + delta;
+    const head = src.slice(node.a.s, node.a.e);
+    const text = Math.abs(nv) < 1e-9 ? head : head + (nv >= 0 ? ' + ' : ' - ') + K.formatNum(Math.abs(nv));
+    return { edits: [{ s: node.s, e: node.e, text }], note: 'Ausdruck um Versatz ergänzt' };
+  }
+  const t = nodeText(src, node);
+  const low = node.k === 'cond' || (node.k === 'bin' && ['==', '!=', '<', '>', '<=', '>=', '&&', '||'].includes(node.op)) || node.k === 'range';
+  return { edits: [{ s: node.s, e: node.e, text: (low ? '(' + t + ')' : t) + (delta >= 0 ? ' + ' : ' - ') + K.formatNum(Math.abs(delta)) }], note: 'Ausdruck um Versatz ergänzt' };
+}
+K.numericEdit = numericEdit;
+
+// Set the rotation (degrees) and optionally the pivot of a leaf: edits its first .rot() or inserts one
+// right after the primitive. pivot: [x, y, z] sets, null removes, undefined keeps.
+K.rotLeafEdit = function (res, leaf, ang, pivot) {
+  const f = v => K.formatNum(v), tup = v => '(' + v.map(f).join(', ') + ')';
+  const ent = leaf.chain.find(c => c.op === 'rot');
+  if (!ent) {
+    const text = `.rot(${ang.map(f).join(', ')}${pivot ? ', pivot=' + tup(pivot) : ''})`;
+    return { edits: [{ s: leaf.nodeE, e: leaf.nodeE, text }] };
+  }
+  const node = ent.node, edits = [], notes = [];
+  const pos = node.args.filter(x => !x.name), an = ent.argNodes || {};
+  const single = pos.length === 1 && !an.y && !an.z;
+  if (single || pos.length < 3) {
+    const cur = ent.args;
+    if (ang.some((v, i) => Math.abs(v - cur[i]) > 1e-9)) {
+      if (pos.length) edits.push({ s: pos[0].s, e: pos[pos.length - 1].e, text: ang.map(f).join(', ') });
+      else edits.push({ s: node.lp + 1, e: node.lp + 1, text: ang.map(f).join(', ') + (node.args.length ? ', ' : '') });
+    }
+  } else {
+    ['x', 'y', 'z'].forEach((k, i) => {
+      const d = ang[i] - ent.args[i];
+      if (Math.abs(d) < 1e-9 || !an[k]) return;
+      const r = numericEdit(res, an[k].v || an[k], d);
+      edits.push(...r.edits); if (r.note) notes.push(r.note);
+    });
+  }
+  if (pivot !== undefined) {
+    const i = node.args.findIndex(x => x.name === 'pivot'), pa = node.args[i];
+    if (pivot === null && pa) {
+      const prev = node.args[i - 1];
+      edits.push(prev ? { s: prev.e, e: pa.e, text: '' } : { s: pa.s, e: node.args[i + 1] ? node.args[i + 1].s : pa.e, text: '' });
+    } else if (pivot && pa) edits.push({ s: pa.v.s, e: pa.v.e, text: tup(pivot) });
+    else if (pivot) edits.push({ s: node.rp, e: node.rp, text: (node.args.length ? ', ' : '') + 'pivot=' + tup(pivot) });
+  }
+  return { edits, note: notes[0] };
+};
+
+// Move a leaf by a world-space delta. Edits the innermost .at() or inserts one.
+K.moveLeafEdit = function (res, leaf, dWorld) {
+  const src = res.src;
+  const ci = leaf.chain.findIndex(c => c.op === 'at');
+  let outer = M4.ident();
+  const from = ci < 0 ? 0 : ci + 1;
+  for (let i = from; i < leaf.chain.length; i++) outer = M4.mul(leaf.chain[i].m, outer);
+  const dl = M4.applyDir(M4.invert(M4.linear(outer)), dWorld);
+  if (ci < 0) {
+    const t = `.at(${K.formatNum(dl[0])}, ${K.formatNum(dl[1])}, ${K.formatNum(dl[2])})`;
+    return { edits: [{ s: leaf.nodeE, e: leaf.nodeE, text: t }], note: leaf.iter ? 'Position ergänzt (gilt für alle Wiederholungen)' : null };
+  }
+  const at = leaf.chain[ci];
+  const call = at.node;
+  const nodes = at.argNodes;
+  let comps;
+  if (nodes.x && nodes.x.v.k === 'vec' && !nodes.y) comps = nodes.x.v.items;
+  else comps = [nodes.x && nodes.x.v, nodes.y && nodes.y.v, nodes.z && nodes.z.v];
+  if (comps.length < 3 || comps.some(c => !c)) {
+    const v = at.args;
+    const t = `${K.formatNum(v[0] + dl[0])}, ${K.formatNum(v[1] + dl[1])}, ${K.formatNum(v[2] + dl[2])}`;
+    return { edits: [{ s: call.lp + 1, e: call.rp, text: t }] };
+  }
+  const edits = [];
+  let note = null;
+  const seenParam = new Set();
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(dl[i]) < 1e-9) continue;
+    const r = numericEdit(res, comps[i], dl[i], at.args[i]);
+    if (r.param) { if (seenParam.has(r.param)) continue; seenParam.add(r.param); }
+    edits.push(...r.edits);
+    if (r.note) note = r.note;
+  }
+  if (leaf.iter && !note) note = 'Gilt für alle Wiederholungen dieser Zeile';
+  return { edits: mergeEdits(edits), note };
+};
+function mergeEdits(edits) { // drop duplicates on same range (e.g., same param twice)
+  const out = [];
+  for (const e of edits) if (!out.some(o => o.s === e.s && o.e === e.e)) out.push(e);
+  return out;
+}
+// Set an argument of the leaf's primitive call to a new value (absolute)
+K.setArgEdit = function (res, leaf, name, value, opts) {
+  const a = leaf.argNodes[name];
+  const literal = typeof value === 'string' && !(opts && opts.raw) ? JSON.stringify(value) : String(value);
+  if (!a) {
+    const call = leaf.node;
+    const hasArgs = call.args.length > 0;
+    return { edits: [{ s: call.rp, e: call.rp, text: (hasArgs ? ', ' : '') + `${name} = ${typeof value === 'number' ? K.formatNum(value) : literal}` }] };
+  }
+  if (typeof value === 'number') {
+    const cur = +leaf.args[name];
+    return numericEdit(res, a.v, value - cur, cur);
+  }
+  return { edits: [{ s: a.v.s, e: a.v.e, text: literal }] };
+};
+// Remove the term containing the leaf from its expression; returns null if not possible
+K.deleteLeafEdit = function (res, leaf) {
+  const src = res.src;
+  if (leaf.edgeOp && leaf.node.fn && leaf.node.fn.nameS != null) {
+    let s0 = leaf.node.fn.nameS - 1;
+    while (s0 > 0 && /\s/.test(src[s0 - 1])) s0--;
+    return { edits: [{ s: s0, e: leaf.nodeE, text: '' }] };
+  }
+  let term = leaf.node;
+  const COMB = ['union', 'diff', 'intersect'];
+  for (;;) {
+    const P = term.parent;
+    if (!P) break;
+    if ((P.k === 'mem' && P.obj === term) || (P.k === 'call' && P.fn === term) || P.k === 'paren' || P.k === 'for' || P.k === 'letx') { term = P; continue; }
+    if (P.k === 'call' && !(P.fn.k === 'id' && COMB.includes(P.fn.name))) { term = P; continue; }
+    break;
+  }
+  const par = term.parent;
+  const stmtOf = n => { let x = n; while (x && !['part', 'expr', 'let', 'param', 'meta', 'fn'].includes(x.k)) x = x.parent; return x; };
+  const delStmt = st => {
+    let s = st.s, e = st.e;
+    while (e < src.length && src[e] !== '\n') e++;
+    if (src[e] === '\n') e++;
+    return { edits: [{ s, e, text: '' }] };
+  };
+  if (!par) return null;
+  if (par.k === 'bin' && ['+', '-', '&', '|'].includes(par.op)) {
+    if (par.b === term) return { edits: [{ s: par.a.e, e: term.e, text: '' }] };
+    if (par.op === '+' || par.op === '|') return { edits: [{ s: term.s, e: par.b.s, text: '' }] };
+    const st = stmtOf(par);
+    return st && st.v === par ? delStmt(st) : null;
+  }
+  if ((par.k === 'part' || par.k === 'expr') && par.v === term) return delStmt(par);
+  if (par.k === 'call') {
+    const idx = par.args.findIndex(a => a.v === term);
+    if (idx >= 0) {
+      if (par.args.length === 1) return null;
+      const a = par.args[idx];
+      if (idx < par.args.length - 1) return { edits: [{ s: a.s, e: par.args[idx + 1].s, text: '' }] };
+      return { edits: [{ s: par.args[idx - 1].e, e: a.e, text: '' }] };
+    }
+  }
+  return null;
+};
+// Append text to a part statement (e.g. "\n  - hole(M6).at(…)")
+K.appendToPartEdit = function (res, part, text) { return { edits: [{ s: part.stmt.e, e: part.stmt.e, text }] }; };
+K.edgeOpEdit = function (res, part, kind, r, at) {
+  const v = part.stmt.v, f = K.formatNum;
+  const call = `.${kind}(${f(r)}, at=(${at.map(x => f(x, 3)).join(', ')}))`;
+  const needParen = v.k === 'bin' || v.k === 'cond' || v.k === 'range' || v.k === 'letx';
+  if (needParen) return { edits: [{ s: v.s, e: v.s, text: '(' }, { s: v.e, e: v.e, text: ')' + call }], callEnd: v.e + 2 + call.length };
+  return { edits: [{ s: v.e, e: v.e, text: call }], callEnd: v.e + call.length };
+};
+K.setMetaEdit = function (res, key, value) {
+  const st = res.metaNodes[key];
+  const lit = JSON.stringify(String(value));
+  if (st) return { edits: [{ s: st.v.s, e: st.v.e, text: lit }] };
+  // insert after last meta, else at top (after header comments)
+  const metas = Object.values(res.metaNodes).sort((a, b) => a.e - b.e);
+  let pos = 0;
+  if (metas.length) { pos = metas[metas.length - 1].e; while (pos < res.src.length && res.src[pos] !== '\n') pos++; return { edits: [{ s: pos, e: pos, text: `\nmeta ${key} = ${lit}` }] }; }
+  const m = /^(?:[ \t]*(?:#|\/\/)[^\n]*\n)*/.exec(res.src);
+  pos = m ? m[0].length : 0;
+  return { edits: [{ s: pos, e: pos, text: `meta ${key} = ${lit}\n` }] };
+};
+K.setMaterialEdit = function (res, part, mat) {
+  const node = part.attrs.materialNode;
+  if (node) { const a = node.args[0]; return { edits: [{ s: a.v.s, e: a.v.e, text: JSON.stringify(mat) }] }; }
+  const v = part.stmt.v;
+  const needParen = v.k === 'bin' || v.k === 'cond' || v.k === 'letx';
+  if (needParen) return { edits: [{ s: v.s, e: v.s, text: '(' }, { s: v.e, e: v.e, text: `).material(${JSON.stringify(mat)})` }] };
+  return { edits: [{ s: v.e, e: v.e, text: `.material(${JSON.stringify(mat)})` }] };
+};
+// Find the leaf whose primitive call encloses the source position
+K.leafAt = function (res, pos) {
+  let best = null;
+  const span = l => l.edgeOp && l.node.fn && l.node.fn.nameS != null ? [l.node.fn.nameS - 1, l.nodeE] : [l.nodeS, l.nodeE];
+  for (const l of res.leaves) { const [a, b] = span(l); if (pos >= a && pos <= b) { if (!best || b - a < span(best)[1] - span(best)[0]) best = l; } }
+  if (best) return best;
+  // or a .at() of a chain
+  for (const l of res.leaves) for (const c of l.chain) if (pos >= c.node.s && pos <= c.node.e && c.node.fn && pos >= c.node.fn.nameS) return l;
+  return null;
+};
+// world-space feature of a leaf (axis for cylinders)
+K.leafFeature = function (leaf) {
+  const f = leaf.feature;
+  if (!f) return null;
+  if (f.type === 'path') return Object.assign({}, f, { pts: f.pts.map(p => M4.apply(leaf.M, p)), bends: (f.bends || []).map(b => ({ r: b.r, c: M4.apply(leaf.M, b.c), mid: M4.apply(leaf.M, b.mid) })), leaf });
+  const p0 = M4.apply(leaf.M, [0, 0, f.z0]), p1 = M4.apply(leaf.M, [0, 0, f.z1]);
+  const sx = len(M4.applyDir(leaf.M, [1, 0, 0]));
+  return Object.assign({}, f, { p0, p1, axis: norm(sub(p1, p0)), d: f.d != null ? f.d * sx : null, leaf });
+};
+K.leafWorldShape = function (leaf) { if (!leaf.local) return null; if (!leaf._w) leaf._w = G.transform(leaf.local, leaf.M); return leaf._w; };
+
+// ───────────────────────────── reference documentation (editor assistance) ─────────────────────────────
+// sig: parameter names in call order ('...' = any number of points); p: parameter help; ex: example
+K.DOCS = {
+  box: { cat: 'Körper', d: 'Quader. Eine Ecke liegt im Ursprung, die Kanten zeigen in +X, +Y, +Z.', sig: ['x', 'y', 'z', 'center', 'chamfer'], p: { x: 'Länge in X (mm)', y: 'Breite in Y (mm)', z: 'Höhe in Z (mm)', center: 'true: Mittelpunkt im Ursprung', chamfer: 'Fase an allen Kanten (mm)' }, ex: 'box(80, 40, 10, chamfer=1)' },
+  cylinder: { cat: 'Körper', d: 'Zylinder, Achse Z, Grundfläche bei z = 0.', sig: ['d', 'h', 'center', 'r', 'fn'], p: { d: 'Durchmesser (mm), auch tol(20, "h6")', h: 'Höhe (mm)', center: 'true: in Z mittig', r: 'Radius statt Durchmesser', fn: 'Anzahl Segmente (sonst automatisch)' }, ex: 'cylinder(d=20, h=30)' },
+  cone: { cat: 'Körper', d: 'Kegelstumpf, Achse Z.', sig: ['d1', 'd2', 'h', 'center', 'fn'], p: { d1: 'Durchmesser unten', d2: 'Durchmesser oben (0 = Spitze)', h: 'Höhe' }, ex: 'cone(d1=20, d2=10, h=15)' },
+  sphere: { cat: 'Körper', d: 'Kugel um den Ursprung.', sig: ['d', 'fn', 'r'], p: { d: 'Durchmesser (mm)', r: 'Radius statt Durchmesser' }, ex: 'sphere(d=30)' },
+  tube: { cat: 'Körper', d: 'Rohrstück, Achse Z.', sig: ['d', 'di', 'h', 'fn'], p: { d: 'Außendurchmesser', di: 'Innendurchmesser', h: 'Länge' }, ex: 'tube(d=40, di=30, h=50)' },
+  extrude: { cat: 'Körper', d: 'Querschnitt in der XY-Ebene um h in +Z verschieben (Prisma).', sig: ['points', 'h'], p: { points: 'Querschnitt: rect(), circle(), polygon(…) oder Punkte', h: 'Höhe (mm)' }, ex: 'extrude(rect(40, 20, r=3) - circle(8), 10)' },
+  revolve: { cat: 'Körper', d: 'Profil um die Z-Achse drehen (Drehteil). Jeder Punkt ist (r, z): r = Abstand zur Achse, z = Höhe.', sig: ['...'], p: { '...': 'Profilpunkt (r, z)', fn: 'Segmente' }, ex: 'revolve((0, 0), (10, 0), (10, 30), (0, 30))' },
+  sweep: { cat: 'Körper', d: 'Querschnitt entlang eines Pfades austragen: Rohre, gebogene Profile, Federn, Haken. Der Querschnitt steht immer senkrecht zum Pfad.', sig: ['profile', 'path', 'round'], p: { profile: 'Querschnitt: circle(), ring(), rect(), polygon()', path: 'Pfad: path(…), arc(…), helix(…)', round: 'runde Enden (Halbkugel, nur bei circle): true = beide, "start" oder "ende"' }, ex: 'sweep(circle(5), path((0, 0, 0), (0, 0, 15), (15, 0, 15), r=10), round="ende")' },
+  rect: { cat: 'Querschnitt', d: 'Rechteck-Querschnitt, standardmäßig mittig um den Ursprung.', sig: ['w', 'h', 'center', 'r'], p: { w: 'Breite (x)', h: 'Höhe (y)', center: 'false: Ecke im Ursprung', r: 'Eckenradius' }, ex: 'rect(40, 20, r=3)' },
+  circle: { cat: 'Querschnitt', d: 'Kreis-Querschnitt um den Ursprung.', sig: ['d', 'fn', 'r'], p: { d: 'Durchmesser', r: 'Radius statt Durchmesser' }, ex: 'circle(10)' },
+  ring: { cat: 'Querschnitt', d: 'Kreisring-Querschnitt, z. B. für Rohre.', sig: ['d', 'di', 'fn'], p: { d: 'Außendurchmesser', di: 'Innendurchmesser' }, ex: 'ring(26.9, 22.3)' },
+  polygon: { cat: 'Querschnitt', d: 'Querschnitt aus Eckpunkten (x, y), ein Punkt pro Argument. Der letzte Punkt wird automatisch mit dem ersten verbunden.', sig: ['...'], p: { '...': 'Eckpunkt (x, y)' }, ex: 'polygon((0, 0), (30, 0), (30, 10), (10, 30), (0, 30))' },
+  path: { cat: 'Pfad', d: 'Pfad durch Eckpunkte. Jeder Punkt ist ein Tupel (x, y, z), ein Punkt pro Argument. Gerade Strecken verbinden die Punkte der Reihe nach; r rundet jede Ecke mit diesem Biegeradius ab.', sig: ['...'], p: { '...': 'Eckpunkt (x, y, z)', r: 'Biegeradius an den Ecken (mm), 0 = scharfe Ecke', closed: 'true: letzter Punkt wird mit dem ersten verbunden' }, ex: 'path((0, 0, 0), (120, 0, 0), (120, 90, 0), r=40)' },
+  arc: { cat: 'Pfad', d: 'Kreisbogen in der XY-Ebene um den Ursprung, beginnt bei (r, 0, 0) und läuft gegen den Uhrzeigersinn.', sig: ['r', 'angle', 'fn'], p: { r: 'Radius', angle: 'Winkel in Grad (360 = geschlossener Ring)' }, ex: 'arc(r=50, angle=90)' },
+  helix: { cat: 'Pfad', d: 'Schraubenlinie um die Z-Achse, beginnt bei z = 0.', sig: ['d', 'pitch', 'turns', 'fn'], p: { d: 'Durchmesser', pitch: 'Steigung je Umdrehung', turns: 'Anzahl Umdrehungen' }, ex: 'helix(d=20, pitch=6, turns=5)' },
+  hole: { cat: 'Normelement', d: 'Bohrung: Öffnung bei z = 0, bohrt nach −Z. Mit Gewindegröße: Durchgangsloch nach ISO 273. Ohne depth: durchgehend.', sig: ['size', 'depth', 'fit', 'tip', 'chamfer'], p: { size: 'Ø in mm oder Gewinde (M6 …), auch tol(10, "H7")', depth: 'Tiefe (leer = durchgehend)', fit: '"fein", "mittel" oder "grob" (ISO 273)', tip: 'false: ohne Bohrspitze 118°', chamfer: 'Fase an der Bohrungskante (mm, 45°)' }, ex: '- hole(M6).at(10, 10, 12)' },
+  thread: { cat: 'Normelement', d: 'Gewindebohrung (Regelgewinde ISO 261): Kernlochbohrung mit Bohrspitze, Gewindedarstellung in der Zeichnung.', sig: ['size', 'depth', 'drill', 'chamfer'], p: { size: 'Gewinde M3 … M20', depth: 'nutzbare Gewindetiefe (leer = durchgehend)', drill: 'Bohrtiefe (sonst Tiefe + 3 × Steigung)', chamfer: 'true: Senkung bis Gewinde-Ø, oder Fasenlänge in mm' }, ex: '- thread(M8, depth=12).at(20, 15, 10)' },
+  cbore: { cat: 'Normelement', d: 'Senkbohrung für Zylinderschrauben ISO 4762 (DIN 974-1) mit Durchgangsloch.', sig: ['size', 'depth'], p: { size: 'Gewinde M3 … M20', depth: 'Tiefe des Durchgangslochs (leer = durchgehend)' }, ex: '- cbore(M8).at(12, 12, 15)' },
+  screw: { cat: 'Normteil', d: 'Zylinderschraube mit Innensechskant ISO 4762. Kopfauflage bei z = 0, Schaft zeigt nach −Z.', sig: ['size', 'l'], p: { size: 'Gewinde M3 … M20', l: 'Schaftlänge (mm)' }, ex: 'part "Schraube" = screw(M8, l=30)' },
+  nut: { cat: 'Normteil', d: 'Sechskantmutter ISO 4032, liegt auf z = 0.', sig: ['size'], p: { size: 'Gewinde M3 … M20' }, ex: 'nut(M8)' },
+  washer: { cat: 'Normteil', d: 'Scheibe ISO 7089, liegt auf z = 0.', sig: ['size'], p: { size: 'Gewinde M3 … M20' }, ex: 'washer(M8)' },
+  union: { cat: 'Verknüpfen', d: 'Vereinigt Körper (wie a + b + …).', sig: ['...'], p: { '...': 'Körper oder Liste' }, ex: 'union(for i in 0..3: cylinder(d=5, h=10).at(i*10, 0, 0))' },
+  diff: { cat: 'Verknüpfen', d: 'Zieht alle weiteren Körper vom ersten ab (wie a - b - …).', sig: ['...'], p: { '...': 'Körper' }, ex: 'diff(box(20, 20, 5), cylinder(d=5, h=5))' },
+  intersect: { cat: 'Verknüpfen', d: 'Schnittmenge (wie a & b).', sig: ['...'], p: { '...': 'Körper' }, ex: 'intersect(box(20, 20, 20), sphere(d=26).at(10, 10, 10))' },
+  linear: { cat: 'Muster', d: 'n Kopien eines Körpers, jeweils um step verschoben.', sig: ['solid', 'n', 'step'], p: { solid: 'Körper', n: 'Anzahl', step: 'Abstand als Tupel (dx, dy, dz)' }, ex: 'linear(hole(M5).at(10, 10, 8), 4, (15, 0, 0))' },
+  polar: { cat: 'Muster', d: 'n Kopien, um die Z-Achse verteilt.', sig: ['solid', 'n', 'angle'], p: { solid: 'Körper', n: 'Anzahl', angle: 'Gesamtwinkel (Standard 360°)' }, ex: 'polar(hole(9).at(30, 0, 10), 6)' },
+  tol: { cat: 'Toleranz', d: 'Nennmaß mit ISO-286-Toleranzklasse; rechnet wie eine Zahl, erscheint in Zeichnung und Eigenschaften.', sig: ['v', 'code'], p: { v: 'Nennmaß (mm, bis 120)', code: 'Klasse, z. B. "H7", "g6", "k6"' }, ex: 'hole(tol(10, "H7"))' },
+  range: { cat: 'Zahlen', d: 'Liste 0, 1, …, n−1.', sig: ['n'], p: { n: 'Anzahl' }, ex: 'for i in range(4): …' },
+  round: { cat: 'Zahlen', d: 'Runden.', sig: ['x', 'digits'], p: { x: 'Zahl', digits: 'Nachkommastellen' }, ex: 'round(2.345, 1)' },
+  min: { cat: 'Zahlen', d: 'Kleinster Wert.', sig: ['...'], p: {}, ex: 'min(a, b)' }, max: { cat: 'Zahlen', d: 'Größter Wert.', sig: ['...'], p: {}, ex: 'max(a, b)' },
+  sin: { cat: 'Zahlen', d: 'Sinus (Grad).', sig: ['x'], p: {}, ex: 'sin(30)' }, cos: { cat: 'Zahlen', d: 'Kosinus (Grad).', sig: ['x'], p: {}, ex: 'cos(30)' }, tan: { cat: 'Zahlen', d: 'Tangens (Grad).', sig: ['x'], p: {}, ex: 'tan(45)' },
+  sqrt: { cat: 'Zahlen', d: 'Quadratwurzel.', sig: ['x'], p: {}, ex: 'sqrt(2)' }, abs: { cat: 'Zahlen', d: 'Betrag.', sig: ['x'], p: {}, ex: 'abs(-3)' },
+};
+K.METHOD_DOCS = {
+  at: { d: 'Verschieben um (x, y, z) – bei Querschnitten (x, y).', sig: ['x', 'y', 'z'], p: { x: 'in X (mm)', y: 'in Y (mm)', z: 'in Z (mm)' }, ex: '.at(10, 20, 0)' },
+  rot: { d: 'Drehen um die X-, dann Y-, dann Z-Achse (Grad) – bei Querschnitten ein Winkel. Ohne pivot um den Ursprung des Koordinatensystems, in dem .rot steht (vor .at also um den eigenen Ursprung).', sig: ['x', 'y', 'z', 'pivot'], p: { x: 'um X (°)', y: 'um Y (°)', z: 'um Z (°)', pivot: 'Drehpunkt (x, y, z) oder ein Körper (dessen Ursprung), Standard: (0, 0, 0)' }, ex: '.rot(0, 0, 45, pivot=(40, 20, 0))' },
+  mirror: { d: 'Spiegeln an der Ebene mit dieser Normalen, durch den Ursprung oder durch pivot.', sig: ['x', 'y', 'z', 'pivot'], p: { pivot: 'Punkt auf der Spiegelebene (x, y, z) oder Körper' }, ex: '.mirror(1, 0, 0, pivot=(50, 0, 0))' },
+  scale: { d: 'Gleichmäßig skalieren; mit pivot um diesen Punkt.', sig: ['x', 'y', 'z', 'pivot'], p: { pivot: 'fester Punkt (x, y, z) oder Körper, Standard: Ursprung' }, ex: '.scale(2)' },
+  from: { d: 'Relativ zu einem anderen Körper platzieren: übernimmt dessen Lage (alle .at/.rot/.mirror, die auf ihn angewendet wurden). Davor stehende .at/.rot wirken im Koordinatensystem des anderen Körpers. Statt eines Körpers geht auch der Name eines vorher definierten Teils.', sig: ['ref'], p: { ref: 'Körper (z. B. mit let benannt) oder "Teilname"' }, ex: 'washer(M8).from(b1)' },
+  fillet: { d: 'Kanten runden. Ohne Auswahl alle Kanten; Auswahl: "|Z" = parallel zu Z, ">Z" = Kanten der obersten Fläche, "<Z" = der untersten (X, Y genauso); at=(x, y, z) = die Kante durch diesen Punkt. Exakte Rundungsflächen.', sig: ['r', '...'], p: { r: 'Radius (mm)', '...': 'Kantenauswahl, z. B. "|Z" oder ">Z"', at: 'Punkt auf der Kante (x, y, z)' }, ex: '.fillet(3, "|Z")' },
+  chamfer: { d: 'Kanten fasen (45°). Auswahl wie bei .fillet.', sig: ['d', '...'], p: { d: 'Fasenlänge (mm)', '...': 'Kantenauswahl', at: 'Punkt auf der Kante (x, y, z)' }, ex: '.chamfer(1, ">Z")' },
+  material: { d: 'Werkstoff (für Masse, Farbe, Schriftfeld).', sig: ['m'], p: { m: 'Werkstoff' }, ex: '.material("S235JR")' },
+  color: { d: 'Farbe als "#rrggbb" oder Name.', sig: ['c'], p: { c: 'Farbe' }, ex: '.color("#cc3333")' },
+  name: { d: 'Name des Teils.', sig: ['n'], p: { n: 'Name' }, ex: '.name("Deckel")' },
+};
+K.KEYWORD_DOCS = {
+  param: 'param NAME = WERT in MIN..MAX   # Beschriftung – Parameter mit Schieberegler',
+  let: 'let NAME = AUSDRUCK – Zwischenergebnis benennen; geht auch mitten im Ausdruck: „- let b1 = cbore(M8).at(12, 12, t)“ (dort bindet der Wert enger als + und -, sonst Klammern setzen)',
+  part: 'part "Name" = KÖRPER – ein Teil des Modells (eigene Zeichnung, eigene Masse)',
+  meta: 'meta titel = "…" – Angaben für das Schriftfeld (titel, sachnummer, ersteller, genehmigt, firma, status, toleranz)',
+  fn: 'fn NAME(a, b = 2) = AUSDRUCK – eigene Funktion',
+  for: 'for i in 0..3: AUSDRUCK – Liste aus Wiederholungen',
+};
+
+K.createKernel = createKernel;
+K.show = show;
+
+root.PW3D_K = K;
+if (typeof module !== 'undefined' && module.exports) module.exports = K;
+})(typeof globalThis !== 'undefined' ? globalThis : this);

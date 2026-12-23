@@ -1,0 +1,132 @@
+# P3S – Pauls 3D Script, format version 0.1 (draft)
+
+P3S is a small, declarative, text-based language for parametric solid models in millimetres.
+The text **is** the document: every interactive edit in the 3D editor is stored as a text change of the script.
+This keeps files diffable and mergeable and gives script and 3D edits one undo history.
+
+Reference implementation: [`p3d/kernel.js`](p3d/kernel.js). License: MPL-2.0, like the rest of the repository.
+
+## 1. Files and containers
+
+| Use | File | Content |
+| --- | --- | --- |
+| Native | `*.p3s` | UTF-8 text, first line `# p3s 0.1` (recommended) |
+| Package / exchange | `*.3mf` (ISO/IEC 25422) | standard 3MF mesh in mm **plus** the source as OPC part `/Metadata/source.p3s`, relationship type `https://paulsweb.tools/p3d/ns/p3s-source` |
+| Viewer / web | `*.glb` (glTF 2.0, ISO/IEC 12113) | meshes, Y-up in metres through the root node, source in `extras.pw3d.source` |
+| Exact exchange | `*.step` (AP214, ISO 10303-21) | exact surfaces, no source |
+| Mesh only | `*.stl` | binary STL in mm, no source |
+
+A reader that finds a P3S source in a 3MF or GLB file must prefer it over the mesh. In a 3MF file the part name
+`/Metadata/source.p3s` is authoritative. Other 3MF consumers (slicers, viewers) ignore the extra part.
+
+## 2. Coordinate system and units
+
+Right-handed, Z up, millimetres. Angles in degrees. Number literals accept the suffixes `mm`, `cm`, `m`, `in`
+(converted to mm) and `deg` or `°`.
+
+## 3. Lexical structure
+
+Comments: `# …`, `// …`, `/* … */`. Strings: `"…"` or `'…'` with `\"`, `\\`, `\n`.
+Identifiers: letters (including Latin letters such as ä, ß), digits, `_`.
+Keywords: `param let part meta fn for in true false`.
+
+Statements end at a line break. A line break does **not** end a statement inside brackets, after a binary operator
+or comma, or before a line that starts with one of `. + - * / & | ? :`. A line starting with `part`, `param`, `let`,
+`meta` or `fn` always starts a new statement (used for error recovery), except for a `let` directly after an operator.
+
+## 4. Statements
+
+```
+param NAME = EXPR [in A..B]   # label     parameter, optional range (UI slider), trailing comment = label
+let NAME = EXPR                           value binding (NAME = EXPR is a shorthand)
+meta KEY = EXPR                           document metadata (title block, see section 8)
+fn NAME(a, b = default) = EXPR            user function
+part "Name" = EXPR                        output body (a solid or list of solids)
+EXPR                                      solid: anonymous part; other values: shown as output
+```
+
+## 5. Expressions
+
+Precedence from low to high: `?:`, `||`, `&&`, comparison, range `a..b` (inclusive), `+ - |`, `* / % &`,
+unary `- !`, implicit product, `^`, postfix (call, `.member`, `[index]`).
+
+- **Solids and profiles:** `a + b` or `a | b` union, `a - b` difference, `a & b` intersection.
+- **Numbers and lists:** arithmetic, element-wise on lists. `for i in RANGE: EXPR` yields a list.
+- **Tuples:** `(x, y, z)` and `[x, y, z]` build the same list. `(a)` is grouping, `(a,)` has one element, `()` is empty.
+- **Implicit product:** a number without unit written directly before a name or `(` multiplies: `2t`, `3(a + b)`.
+  It binds tighter than `*` and `/` (`1/2t` = `1/(2*t)`). Units win: `2m` is two metres. `2 t` is an error.
+- **Inline binding:** `let NAME = VALUE` may appear inside an expression, as in `- let b1 = cbore(M8).at(12, 12, t)`.
+  The value binds like a unary operand; use parentheses for a whole expression. The name is valid from there on.
+
+## 6. Built-ins
+
+**Solids:** `box(x, y, z, center, chamfer)`, `cylinder(d, h, center, r)`, `cone(d1, d2, h)`, `sphere(d)`,
+`tube(d, di, h)`, `extrude(profile, h)`, `revolve((r, z), …)`, `sweep(profile, path, round)`;
+`round` is `true`, `"start"` or `"ende"` and adds hemispherical ends to circular profiles.
+
+**Profiles (2D):** `rect(w, h, center, r)`, `circle(d)`, `ring(d, di)`, `polygon((x, y), …)`.
+
+**Paths:** `path((x, y, z), …, r=bend radius, closed=false)`, `arc(r, angle)`, `helix(d, pitch, turns)`.
+A profile always stays perpendicular to its path.
+
+**Standard features** (axis Z, opening at z = 0, material removed towards −Z, without `depth`: through):
+
+- `hole(size, depth, fit, tip, chamfer)`: diameter or thread size; clearance per ISO 273, `fit` is `"fein"`,
+  `"mittel"` or `"grob"`
+- `thread(size, depth, drill, chamfer)`: tap drill for ISO 261 coarse thread with a 118° point
+- `cbore(size, depth)`: counterbore for ISO 4762 screws per DIN 974-1
+
+**Standard parts:** `screw(size, l)` ISO 4762, `nut(size)` ISO 4032, `washer(size)` ISO 7089. Thread sizes `M3` to
+`M20` are values with accessible data (`M8.tap`, `M8.nut.m`, `M8.cb.t`).
+
+**Tolerances:** `tol(nominal, "H7")` is an ISO 286 tolerance class; it behaves as a number and carries its limits.
+
+**Combinators:** `union(…)`, `diff(a, …)`, `intersect(…)`, `linear(solid, n, (dx, dy, dz))`, `polar(solid, n, angle)`.
+
+**Methods:**
+
+| Method | Effect |
+| --- | --- |
+| `.at(x, y, z)` | translate; `(x, y)` on profiles |
+| `.rot(x, y, z, pivot)` | rotate about X, then Y, then Z; one angle on profiles |
+| `.mirror(nx, ny, nz, pivot)` | mirror at the plane with this normal |
+| `.scale(s, pivot)` | uniform scale |
+| `.from(ref)` | take over the placement of another solid or of an earlier part (`"Name"`) |
+| `.fillet(r, selector…, at)` | round edges |
+| `.chamfer(d, selector…, at)` | chamfer edges by 45° |
+| `.material(m)`, `.color(c)`, `.name(n)` | attributes |
+
+`pivot` is a point or a solid (its origin); the default is the origin of the frame in which the method is written.
+Every solid carries the product of the transformations applied to it; `a.from(b)` applies that of `b` to `a`, so an
+`.at` before `.from` works in the coordinates of `b`.
+
+Edge selectors: `"|Z"` parallel to an axis, `">Z"` or `"<Z"` at the maximum or minimum along an axis (X and Y
+likewise), `at=(x, y, z)` the edge through a point. Without a selector all edges are meant. An `at` that matches no
+edge is an error.
+
+**Math:** `sin cos tan asin acos atan atan2` (degrees), `sqrt abs floor ceil round min max len range pi`.
+
+## 7. Editing contract
+
+Tools that change a model interactively must express the change as a minimal text edit:
+
+1. Moving an element edits the **innermost** `.at()` of its call chain (transformed into that frame);
+   if there is none, `.at(dx, dy, dz)` is inserted.
+2. A numeric literal is replaced. A reference to a numeric `param` changes the parameter's literal.
+   `expr ± literal` adjusts the literal. Any other expression gets `+ delta` appended.
+3. Deleting an element removes its term including the preceding operator.
+4. New elements are appended to the part as continuation lines (`\n  - hole(M6).at(…)`).
+
+## 8. Metadata keys (title block, ISO 7200)
+
+`titel`, `untertitel`, `sachnummer`, `ersteller`, `genehmigt`, `firma`, `dokumentart`, `status`, `datum`,
+`aenderung`, `sprache`, `blatt`, `werkstoff`, `toleranz` (e.g. `ISO 2768-m`). The keys are German in version 0.1.
+
+## 9. Determinism and safety
+
+Evaluation is deterministic, has no I/O and no host-language `eval`. Implementations must bound evaluation
+(the reference stops after 300 000 steps), so that opening a shared file is safe.
+
+## 10. Versioning
+
+The first-line comment `# p3s MAJOR.MINOR` declares the language version. Minor versions only add features.
