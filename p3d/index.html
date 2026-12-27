@@ -1227,16 +1227,19 @@ function drawOverlay() {
     if (a[2] < 1) {
       const axes = [[1, 0, 0, '#d64545', 'x'], [0, 1, 0, '#2f9e44', 'y'], [0, 0, 1, '#3d7bd9', 'z']];
       for (const [x, y, z, col, name] of axes) {
-        const ppmm = pxPerMM(A, [x, y, z]);
-        const b = proj(K.vec.add(A, K.vec.mulS([x, y, z], 70 / Math.max(ppmm, 1e-6))));
+        const b = proj(K.vec.add(A, K.vec.mulS([x, y, z], 70 / viewScale(A))));
         const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
-        if (L < 12) continue;
+        if (L < 12) continue; // points at the viewer: cannot be dragged
         const ux = dx / L, uy = dy / L;
         const g = svgEl('g', { class: 'gz', 'data-axis': name });
         g.append(svgEl('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: col, 'stroke-width': 3 }));
         g.append(svgEl('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: 'transparent', 'stroke-width': 16 }));
-        g.append(svgEl('path', { d: `M${b[0] + ux * 14} ${b[1] + uy * 14} L${b[0] - uy * 6} ${b[1] + ux * 6} L${b[0] + uy * 6} ${b[1] - ux * 6}Z`, fill: col }));
-        const lab = svgEl('text', { x: b[0] + ux * 22, y: b[1] + uy * 22 + 4, 'text-anchor': 'middle' }); lab.textContent = name.toUpperCase();
+        // head as a projected cone: shorter with a rounder base the more the axis points at the viewer
+        const f = Math.min(1, L / 70), hl = 14 * f, rb = 6 * Math.sqrt(1 - f * f);
+        g.append(svgEl('ellipse', { cx: b[0], cy: b[1], rx: rb, ry: 6, transform: `rotate(${Math.atan2(uy, ux) * 180 / Math.PI} ${b[0]} ${b[1]})`, fill: col }));
+        g.append(svgEl('path', { d: `M${b[0] + ux * hl} ${b[1] + uy * hl} L${b[0] - uy * 6} ${b[1] + ux * 6} L${b[0] + uy * 6} ${b[1] - ux * 6}Z`, fill: col }));
+        const ld = Math.max(hl, rb) + 9;
+        const lab = svgEl('text', { x: b[0] + ux * ld, y: b[1] + uy * ld + 4, 'text-anchor': 'middle' }); lab.textContent = name.toUpperCase();
         g.append(lab);
         ov.append(g);
         ovItems.push({ g, kind: 'axis', dir: [x, y, z], name });
@@ -1260,7 +1263,7 @@ function drawOverlay() {
     const m = proj(preview.edge.e.mid), t = svgEl('text', { x: m[0] + 12, y: m[1] - 10 }); t.textContent = preview.label; ov.append(t);
   } else if (preview && S.tab === 'model') {
     const p = proj(preview.p);
-    const r = preview.r ? Math.max(4, preview.r * pxPerMM(preview.p, perp(preview.n))) : 6;
+    const r = preview.r ? Math.max(4, preview.r * viewScale(preview.p)) : 6;
     ov.append(svgEl('circle', { cx: p[0], cy: p[1], r, fill: 'none', stroke: preview.neg ? '#e0661c' : cssVar('--accent'), 'stroke-width': 2, 'stroke-dasharray': '4 3' }));
     ov.append(svgEl('circle', { cx: p[0], cy: p[1], r: 2.5, fill: preview.neg ? '#e0661c' : cssVar('--accent') }));
     const t = svgEl('text', { x: p[0] + r + 8, y: p[1] - 6 }); t.textContent = preview.label; ov.append(t);
@@ -1282,7 +1285,7 @@ function drawOverlay() {
     const f = S.assistFace.frame, o = S.assistFace.center, a = proj(o);
     if (a[2] < 1) {
       [['x', '#d64545'], ['y', '#2f9e44'], ['z', '#3d7bd9']].forEach(([name, col], i) => {
-        const d = [f[i], f[4 + i], f[8 + i]], b = proj(K.vec.add(o, K.vec.mulS(d, 48 / Math.max(pxPerMM(o, perp(d)), 1e-6))));
+        const d = [f[i], f[4 + i], f[8 + i]], b = proj(K.vec.add(o, K.vec.mulS(d, 48 / viewScale(o))));
         ov.append(svgEl('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: col, 'stroke-width': 3, 'stroke-linecap': 'round' }));
         const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1;
         const t = svgEl('text', { x: b[0] + dx / L * 12, y: b[1] + dy / L * 12 + 4, 'text-anchor': 'middle' }); t.textContent = name; ov.append(t);
@@ -1292,7 +1295,8 @@ function drawOverlay() {
   }
   if (dragInfo) { const t = svgEl('text', { x: dragInfo.x + 16, y: dragInfo.y + 24 }); t.textContent = dragInfo.text; ov.append(t); }
 }
-function perp(n) { return Math.abs(n[2]) < 0.9 ? K.vec.norm(K.vec.cross(n, [0, 0, 1])) : [1, 0, 0]; }
+// pixels per mm at p, measured across the line of sight: independent of the direction of what is drawn there
+function viewScale(p) { return Math.max(pxPerMM(p, rightVec()), 1e-6); }
 function pxPerMM(p, dir) { const a = proj(p), b = proj(K.vec.add(p, dir)); return Math.hypot(b[0] - a[0], b[1] - a[1]); }
 function sizeHandles(l) {
   const out = [];
