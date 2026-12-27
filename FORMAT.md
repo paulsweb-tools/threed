@@ -1,4 +1,4 @@
-# P3S – Pauls 3D Script, format version 0.2 (draft)
+# P3S – Pauls 3D Script, format version 0.3 (draft)
 
 P3S is a small, declarative, text-based language for parametric solid models in millimetres.
 The text **is** the document: every interactive edit in the 3D editor is stored as a text change of the script.
@@ -10,7 +10,7 @@ Reference implementation: [`p3d/kernel.js`](p3d/kernel.js). License: MPL-2.0, li
 
 | Use | File | Content |
 | --- | --- | --- |
-| Native | `*.p3s` | UTF-8 text, first line `# p3s 0.2` (recommended) |
+| Native | `*.p3s` | UTF-8 text, first line `# p3s 0.3` (recommended) |
 | Package / exchange | `*.3mf` (ISO/IEC 25422) | standard 3MF mesh in mm **plus** the source as OPC part `/Metadata/source.p3s`, relationship type `https://paulsweb.tools/p3d/ns/p3s-source` |
 | Viewer / web | `*.glb` (glTF 2.0, ISO/IEC 12113) | meshes, Y-up in metres through the root node, source in `extras.pw3d.source` |
 | Exact exchange | `*.step` (AP214, ISO 10303-21) | exact surfaces, no source |
@@ -42,6 +42,9 @@ let NAME = EXPR                           value binding (NAME = EXPR is a shorth
 meta KEY = EXPR                           document metadata (title block, see section 8)
 fn NAME(a, b = default) = EXPR            user function
 part "Name" = EXPR                        output body (a solid or list of solids)
+section "Name" = PLANE                    section view, see section 6
+detail "Name" = AREA                      enlarged detail view, see section 6
+check "Name" = CONDITION                  design rule; a false condition is reported as a warning
 EXPR                                      solid: anonymous part; other values: shown as output
 ```
 
@@ -63,8 +66,11 @@ unary `- !`, implicit product, `^`, postfix (call, `.member`, `[index]`).
 ## 6. Built-ins
 
 **Solids:** `box(x, y, z, center, chamfer)`, `cylinder(d, h, center, r)`, `cone(d1, d2, h)`, `sphere(d)`,
-`tube(d, di, h)`, `extrude(profile, h)`, `revolve((r, z), …)`, `sweep(profile, path, round)`;
+`tube(d, di, h)`, `extrude(profile, h, taper)`, `loft((profile, height), …, ruled)`, `revolve((r, z), …)`, `sweep(profile, path, round)`;
 `round` is `true`, `"start"` or `"ende"` and adds hemispherical ends to circular profiles.
+`taper` tilts the side faces by an angle in degrees (positive: material gets smaller towards +Z; the outline at z = 0
+stays). `loft` connects two or more profiles at increasing heights; all need the same number of holes. With three or
+more profiles the surface is smooth, or straight between the profiles with `ruled=true`.
 
 **Profiles (2D):** `rect(w, h, center, r)`, `circle(d)`, `ring(d, di)`, `polygon((x, y), …)`.
 
@@ -96,11 +102,12 @@ A profile always stays perpendicular to its path.
 | `.scale(s, pivot)` | uniform scale |
 | `.from(ref)` | take over the placement of another solid, of a face or of an earlier part (`"Name"`) |
 | `.face(selector)`, `.face(at=(x, y, z))` | planar face as a coordinate system, see below |
+| `.shell(t, open)` | hollow out: walls of thickness `t` inside the shape; `open` is a face selector or a list of them; without `open` a closed cavity |
 | `.fillet(r, selector…, at)` | round edges |
 | `.chamfer(d, selector…, at)` | chamfer edges by 45° |
 | `.material(m)`, `.color(c)`, `.name(n)` | attributes |
 
-On a list of solids, transformations and attributes apply to each solid; `.fillet`, `.chamfer` and `.face` apply to
+On a list of solids, transformations and attributes apply to each solid; `.shell`, `.fillet`, `.chamfer` and `.face` apply to
 the union.
 
 `pivot` is a point, a solid (its origin) or a face (its centre); the default is the origin of the frame in which the method is written.
@@ -124,6 +131,21 @@ Edge selectors: `"|Z"` parallel to an axis, `">Z"` or `"<Z"` at the maximum or m
 likewise), `at=(x, y, z)` the edge through a point. Without a selector all edges are meant. An `at` that matches no
 edge is an error.
 
+A `.shell` that cannot be built with uniform walls is an error.
+
+**Measuring:** `distance(a, b)` is the smallest distance in mm (0 when touching or overlapping), `overlap(a, b)` the
+common volume and `volume(a)` the volume in mm³. Arguments are solids or names of earlier parts, for `distance` also
+points.
+
+**Sections and details:** `plane(x=…)`, `plane(y=…)`, `plane(z=…)` or `plane(face, offset)` is a cutting plane. The
+viewer looks from the left (x), from the front (y), from above (z) or at the face from outside; the material on the
+viewer's side is removed. `offset` moves the plane along the outward normal, so negative values go into the body.
+`flip=true` looks from the other side. `area((x, y, z), d, scale, view)` is a circular region, `scale=5` means 5:1.
+`view` is `"front"`, `"top"`, `"left"` or the name of a section; the default is a section whose plane contains the
+point, otherwise the front view. Section and detail names share one namespace. They do not change the geometry.
+
+`section`, `detail` and `check` are keywords only when a string follows, so they remain usable as names.
+
 **Math:** `sin cos tan asin acos atan atan2` (degrees), `sqrt abs floor ceil round min max len range pi`.
 
 ## 7. Editing contract
@@ -144,7 +166,7 @@ Tools that change a model interactively must express the change as a minimal tex
 ## 8. Metadata keys (title block, ISO 7200)
 
 `titel`, `untertitel`, `sachnummer`, `ersteller`, `genehmigt`, `firma`, `dokumentart`, `status`, `datum`,
-`aenderung`, `sprache`, `blatt`, `werkstoff`, `toleranz` (e.g. `ISO 2768-m`). The keys are German in version 0.2.
+`aenderung`, `sprache`, `blatt`, `werkstoff`, `toleranz` (e.g. `ISO 2768-m`). The keys are German in version 0.3.
 
 ## 9. Determinism and safety
 
@@ -155,5 +177,6 @@ Evaluation is deterministic, has no I/O and no host-language `eval`. Implementat
 
 The first-line comment `# p3s MAJOR.MINOR` declares the language version. Minor versions only add features.
 
+- **0.3:** `.shell`, `loft`, `taper`, `distance`, `overlap`, `volume`, `section`, `detail`, `check`
 - **0.2:** `.face`, `.at` with several points, lists of solids as operands of `+ - &`
 - **0.1:** first version

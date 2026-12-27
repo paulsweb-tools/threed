@@ -8,8 +8,8 @@
 'use strict';
 
 const K = {};
-K.VERSION = '0.6.0';
-K.LANG_VERSION = '0.2';
+K.VERSION = '0.7.0';
+K.LANG_VERSION = '0.3';
 
 // ───────────────────────────── vector & matrix ─────────────────────────────
 const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -149,6 +149,7 @@ const COLORS = { rot: '#d64545', gruen: '#3fa45b', grün: '#3fa45b', blau: '#3d7
 K.NORM = { METRIC, MATERIALS, COLORS };
 
 // ───────────────────────────── lexer ─────────────────────────────
+K.VIEW_KEYWORDS = new Set(['section', 'detail', 'check']);
 const KEYWORDS = new Set(['param', 'let', 'part', 'meta', 'fn', 'for', 'in', 'true', 'false']);
 const UNITS = { mm: 1, cm: 10, m: 1000, in: 25.4, deg: 1 };
 const OPS3 = [];
@@ -302,6 +303,16 @@ function parse(src) {
       expect('=');
       const body = expr();
       const node = { k: 'fn', name: id.v, params, body, s: t.s, e: body.e };
+      endStmt();
+      return node;
+    }
+    // section, detail and check are only keywords in front of a string, so they stay usable as names
+    if (t.t === 'id' && K.VIEW_KEYWORDS.has(t.v) && peek(1).t === 'str') {
+      next();
+      const nt = next();
+      expect('=');
+      const v = expr();
+      const node = { k: t.v, name: nt.v, nameNode: { s: nt.s, e: nt.e }, v, s: t.s, e: v.e };
       endStmt();
       return node;
     }
@@ -686,6 +697,60 @@ const G = {
       return ps.Shape();
     } finally { z.free(); }
   },
+  // walls of thickness t inside the shape; the faces in "open" are left out. Without open faces: closed cavity
+  shell(shape, open, t) {
+    const v0 = G.volume(shape), J = oc.GeomAbs_JoinType;
+    // the join type decides which corner geometry OCCT can build; a wrong result is detected, not shown
+    for (const join of [J.GeomAbs_Intersection, J.GeomAbs_Arc]) {
+      const z = zone();
+      let r = null;
+      try {
+        const l = z(new oc.NCollection_List_TopoDS_Shape()); for (const f of open) l.Append(f);
+        const mk = z(new oc.BRepOffsetAPI_MakeThickSolid());
+        mk.MakeThickSolidByJoin(shape, l, -t, 1e-3, oc.BRepOffset_Mode.BRepOffset_Skin, false, false, join, false, PR(z));
+        if (mk.IsDone()) r = mk.Shape();
+        if (r && !open.length) { const inner = r; r = Math.abs(G.volume(inner)) < v0 * (1 - 1e-9) ? G.bool('diff', shape, inner) : null; del(inner); }
+        const v = r ? G.volume(r) : 0;
+        if (r && v > 1e-9 && v < v0 * (1 - 1e-9) && G.valid(r)) return r;
+      } catch (e) { /* next join type */ } finally { z.free(); }
+      if (r) del(r);
+    }
+    return null;
+  },
+  // solid through closed contours; sections = [segs3, …]
+  loft(sections, ruled) {
+    const z = zone();
+    try {
+      const mk = z(new oc.BRepOffsetAPI_ThruSections(true, ruled, 1e-6));
+      mk.CheckCompatibility(true);
+      for (const segs of sections) mk.AddWire(G.wire(z, segs));
+      mk.Build(PR(z));
+      if (!mk.IsDone()) throw new Error('Übergang zwischen den Querschnitten nicht möglich');
+      return mk.Shape();
+    } finally { z.free(); }
+  },
+  // tilt the side faces of a prism (z = 0…h) by deg around their edges at z = 0; positive: material gets smaller upwards
+  taper(shape, deg) {
+    const z = zone();
+    try {
+      const mk = z(new oc.BRepOffsetAPI_DraftAngle(shape)), pln = z(new oc.gp_Pln(G.pnt(z, [0, 0, 0]), G.dir(z, [0, 0, 1])));
+      let failed = false;
+      G.explore(shape, 'face', f => {
+        z(f);
+        const p = G.facePlane(f);
+        if (p && Math.abs(p.n[2]) > 0.5) return;
+        mk.Add(f, G.dir(z, [0, 0, 1]), deg * Math.PI / 180, pln, true);
+        if (!mk.AddDone()) failed = true;
+      });
+      if (!failed) mk.Build(PR(z));
+      if (failed || !mk.IsDone()) throw new Error('Schräge nicht möglich (Winkel oder Höhe zu groß?)');
+      return mk.Shape();
+    } finally { z.free(); }
+  },
+  distance(a, b) {
+    const z = zone();
+    try { const d = z(new oc.BRepExtrema_DistShapeShape()); d.LoadS1(a); d.LoadS2(b); d.Perform(PR(z)); if (!d.IsDone()) throw new Error('Abstand nicht berechenbar'); return d.Value(); } finally { z.free(); }
+  },
   fillet(shape, edges, r, chamfer) {
     const z = zone();
     try {
@@ -835,12 +900,18 @@ class Face {
   get center() { return [this.frame[3], this.frame[7], this.frame[11]]; }
   get normal() { return [this.frame[2], this.frame[6], this.frame[10]]; }
 }
+// cutting plane: material on the side of the normal is removed, the viewer looks against the normal
+class Plane { constructor(p, n) { this.p = p; this.n = n; } }
+// circular region shown enlarged in the drawing
+class Area { constructor(p, d, scale, view) { this.p = p; this.d = d; this.scale = scale; this.view = view; } }
 class Fn { constructor(name, params, body, closure) { this.name = name; this.params = params; this.body = body; this.closure = closure; } }
 class Builtin { constructor(name, sig, impl, doc) { this.name = name; this.sig = sig; this.impl = impl; this.doc = doc; } }
 K.Solid = Solid;
 K.Face = Face;
+K.Plane = Plane;
+K.Area = Area;
 
-const typeName = v => v instanceof Solid ? 'Körper' : v instanceof Face ? 'Fläche' : v instanceof Profile ? 'Querschnitt' : v instanceof Path3 ? 'Pfad' : v instanceof Thread ? 'Gewinde' : typeof v === 'number' || v instanceof Tol ? 'Zahl' : typeof v === 'string' ? 'Text' : Array.isArray(v) ? 'Liste' : typeof v === 'boolean' ? 'Wahrheitswert' : v instanceof Fn || v instanceof Builtin ? 'Funktion' : 'Wert';
+const typeName = v => v instanceof Solid ? 'Körper' : v instanceof Face ? 'Fläche' : v instanceof Plane ? 'Ebene' : v instanceof Area ? 'Bereich' : v instanceof Profile ? 'Querschnitt' : v instanceof Path3 ? 'Pfad' : v instanceof Thread ? 'Gewinde' : typeof v === 'number' || v instanceof Tol ? 'Zahl' : typeof v === 'string' ? 'Text' : Array.isArray(v) ? 'Liste' : typeof v === 'boolean' ? 'Wahrheitswert' : v instanceof Fn || v instanceof Builtin ? 'Funktion' : 'Wert';
 
 const isNumLike = v => typeof v === 'number' || v instanceof Tol;
 const isPoint = v => Array.isArray(v) && v.length >= 2 && v.length <= 3 && v.every(isNumLike);
@@ -872,7 +943,7 @@ function createKernel() {
     opts = opts || {};
     const t0 = Date.now();
     if (!oc) throw new Error('Geometriekern (OpenCascade) ist nicht geladen');
-    const res = { src, ast: null, parts: [], meta: {}, metaNodes: {}, params: [], errors: [], warnings: [], leaves: [], time: 0, notes: [], values: new Map() };
+    const res = { src, ast: null, parts: [], meta: {}, metaNodes: {}, params: [], errors: [], warnings: [], leaves: [], time: 0, notes: [], values: new Map(), sections: [], details: [], checks: [] };
     let ast;
     try { ast = parse(src); } catch (e) { res.errors.push({ msg: e.message, s: e.s || 0, e: e.e || 0 }); res.time = Date.now() - t0; return res; }
     res.ast = ast;
@@ -1034,7 +1105,7 @@ function createKernel() {
         const obj = evalNode(node.fn.obj, env);
         const name = node.fn.name;
         if (obj instanceof Solid) return solidMethod(obj, name, node, env);
-        if (Array.isArray(obj) && obj.length && isSolids(obj) && ['fillet', 'chamfer', 'face'].includes(name)) return solidMethod(unionAll(obj, node), name, node, env);
+        if (Array.isArray(obj) && obj.length && isSolids(obj) && ['fillet', 'chamfer', 'shell', 'face'].includes(name)) return solidMethod(unionAll(obj, node), name, node, env);
         if (obj instanceof Profile) {
           if (name === 'at' || name === 'move') { const a = bindArgs(['x', 'y'], node.args, env, node); const dx = num(a.x || 0, node), dy = num(a.y || 0, node); return obj.map(p => [p[0] + dx, p[1] + dy]); }
           if (name === 'rot' || name === 'rotate') {
@@ -1177,6 +1248,16 @@ function createKernel() {
       const bad = x => { if (x.ok == null) { try { x.ok = !x.shape || G.valid(x.shape); } catch (e) { x.ok = true; } } return !x.ok; };
       for (let cur = s; ;) { const next = cur.origin && cur.origin.from.find(bad); if (!next) return cur.origin && cur.origin.node || null; cur = next; }
     }
+    // outermost planar faces towards ">Z", "<X", …; all = [{ f, plane }]
+    function outerFaces(all, sel, tol, node) {
+      const m = /^([<>])([XYZ])$/.exec(String(sel).toUpperCase().trim());
+      if (!m) throw RunErr(`Flächenauswahl „${sel}“ unbekannt (möglich: ">X", "<X", ">Y", "<Y", ">Z", "<Z" oder at=(x, y, z))`, node);
+      const dir = [0, 0, 0]; dir['XYZ'.indexOf(m[2])] = m[1] === '>' ? 1 : -1;
+      const hit = all.filter(x => x.plane && dot(x.plane.n, dir) > 1 - 1e-9);
+      if (!hit.length) throw RunErr(`Keine ebene Fläche zeigt nach ${m[1] === '>' ? '+' : '−'}${m[2]}`, node);
+      const top = Math.max(...hit.map(x => dot(x.plane.p, dir)));
+      return hit.filter(x => dot(x.plane.p, dir) > top - tol); // parts of one plane (cut by a slot) count as one face
+    }
     // planar face as a coordinate system: ">Z" outermost face towards +Z (also "<Z", X, Y), or the face at a point
     function solidFace(s, sel, at, node) {
       const memo = s.faces || (s.faces = new Map()), id = at ? 'at' + at.join(',') : String(sel).toUpperCase().trim();
@@ -1195,13 +1276,7 @@ function createKernel() {
           if (!hit.length) throw RunErr(`Die Fläche an ${where} ist gekrümmt – .face braucht eine ebene Fläche`, node);
           if (hit.length > 1) throw RunErr(`An ${where} treffen sich ${hit.length} Flächen – einen Punkt im Inneren der gemeinten Fläche angeben`, node);
         } else {
-          const m = /^([<>])([XYZ])$/.exec(id);
-          if (!m) throw RunErr(`Flächenauswahl „${sel}“ unbekannt (möglich: ">X", "<X", ">Y", "<Y", ">Z", "<Z" oder at=(x, y, z))`, node);
-          const dir = [0, 0, 0]; dir['XYZ'.indexOf(m[2])] = m[1] === '>' ? 1 : -1;
-          hit = all.filter(x => x.plane && dot(x.plane.n, dir) > 1 - 1e-9);
-          if (!hit.length) throw RunErr(`Keine ebene Fläche zeigt nach ${m[1] === '>' ? '+' : '−'}${m[2]}`, node);
-          const top = Math.max(...hit.map(x => dot(x.plane.p, dir)));
-          hit = hit.filter(x => dot(x.plane.p, dir) > top - tol); // parts of one plane (cut by a slot) count as one face
+          hit = outerFaces(all, sel, tol, node);
         }
         // origin: middle of the bounding rectangle, so holes and slots in the face do not move it
         const { p, n } = hit[0].plane, M0 = planeFrame(p, n), inv = M4.invert(M0);
@@ -1267,6 +1342,35 @@ function createKernel() {
       cacheSet(key, res2);
       return res2;
     }
+    // hollow body with walls of thickness t inside the given shape
+    function shellOp(s, node, env) {
+      const a = bindArgs(['t', 'open'], node.args, env, node), t = num(a.t, node);
+      if (!(t > 0)) throw RunErr('Wandstärke muss größer als 0 sein', node);
+      const sels = a.open == null ? [] : [a.open].flat();
+      if (sels.some(x => typeof x !== 'string')) throw RunErr('open braucht eine Flächenauswahl, z. B. ">Z" oder [">Z", "<X"]', node);
+      if (!s.shape) throw RunErr('Kein Körper zum Bearbeiten', node);
+      const key = hashStr('shell' + t + JSON.stringify(sels) + '@' + node.s + ':' + src.slice(node.s, node.e) + (env.iter || '') + '(' + s.key + ')');
+      const hit = cacheGet(key);
+      if (hit) return hit;
+      // coplanar neighbours left over from unions must be one face, otherwise the offset fails
+      let base = G.unify(s.shape);
+      if (base && !G.valid(base)) { del(base); base = null; }
+      const all = [], before = new Set();
+      G.explore(base || s.shape, 'face', (f, h) => { before.add(h); all.push({ f, plane: sels.length ? G.facePlane(f) : null }); });
+      let shape;
+      try {
+        const bb = boxOf(s), tol = Math.max(1e-6, len(sub(bb.max, bb.min)) * 1e-7), open = new Set();
+        for (const sel of sels) for (const x of outerFaces(all, sel, tol, node)) open.add(x.f);
+        shape = G.shell(base || s.shape, [...open], t);
+      } finally { for (const x of all) del(x.f); if (base) del(base); }
+      if (!shape) throw RunErr('Diese Form lässt sich nicht mit gleichmäßiger Wandstärke aushöhlen. Oft hilft: dünnere Wand, kleinere oder spätere Rundungen, oder den Hohlraum als eigenen Körper abziehen.', node);
+      const sigs = []; G.explore(shape, 'face', (f, h) => { if (!before.has(h)) sigs.push(G.faceSig(f)); del(f); });
+      const leaf = makeLeaf('shell', a, node, { localSigs: sigs, local: null, edgeOp: { shell: true, r: t, sels, n: 0 } });
+      const r = new Solid(shape, s.leaves.concat([leaf]), key, Object.assign({}, s.attrs), s.frame);
+      r.origin = { node, from: [s] };
+      cacheSet(key, r);
+      return r;
+    }
     function vec3(a, node, names) {
       // accepts (x,y,z) or ([x,y,z])
       const n = names || ['x', 'y', 'z'];
@@ -1293,6 +1397,7 @@ function createKernel() {
       return place(vec3(a, node), { argNodes: nodes });
     }
     function solidMethod(s, name, node, env) {
+      if (name === 'shell') return shellOp(s, node, env);
       if (name === 'fillet' || name === 'chamfer') return edgeOp(s, name, node, env);
       if (name === 'face') {
         const a = bindArgs(['sel', 'at'], node.args, env, node);
@@ -1318,7 +1423,7 @@ function createKernel() {
       }
       if (name === 'at' || name === 'move') return moveSolid(s, node, env);
       const sigs = { rot: ['x', 'y', 'z', 'pivot'], rotate: ['x', 'y', 'z', 'pivot'], mirror: ['x', 'y', 'z', 'pivot'], scale: ['x', 'y', 'z', 'pivot'], color: ['c'], material: ['m'], name: ['n'] };
-      if (!sigs[name]) throw RunErr(`Unbekannte Methode „.${name}“ (möglich: at, rot, mirror, scale, from, face, fillet, chamfer, color, material, name)`, node.fn);
+      if (!sigs[name]) throw RunErr(`Unbekannte Methode „.${name}“ (möglich: at, rot, mirror, scale, from, face, shell, fillet, chamfer, color, material, name)`, node.fn);
       const a = bindArgs(sigs[name], node.args, env, node);
       const entry = { op: name === 'rotate' ? 'rot' : name, node, iter: env.iter || '', argNodes: a.$nodes, args: {} };
       // pivot=(x, y, z) or pivot=body (origin of its placement): rotate/mirror/scale about that point
@@ -1441,12 +1546,37 @@ function createKernel() {
         }
         throw RunErr('Pfad erwartet: path((x, y, z), …, r=…), arc(), helix() oder Punkte', node);
       };
-      def('extrude', ['points', 'h'], (a, node) => {
+      def('extrude', ['points', 'h', 'taper'], (a, node) => {
         const prof = toProfile(a.points, node, 'Querschnitt');
-        const h = num(a.h, node);
+        const h = num(a.h, node), taper = a.taper == null ? 0 : num(a.taper, node);
         if (!(h > 0)) throw RunErr('Höhe muss größer als 0 sein', node);
+        if (Math.abs(taper) >= 80) throw RunErr('taper: Winkel zwischen -80 und 80 Grad', node);
+        if (taper) return primSolid('extrude', { points: prof, h, taper, $env: a.$env, $nodes: a.$nodes }, node, () => {
+          const s = G.prism(prof, h);
+          let r;
+          try { r = G.taper(s, taper); if (!G.valid(r) || (G.volume(r) < G.volume(s)) !== (taper > 0)) throw new Error('Schräge nicht möglich (Winkel oder Höhe zu groß?)'); } finally { del(s); }
+          return r;
+        });
         return primSolid('extrude', { points: prof, h, $env: a.$env, $nodes: a.$nodes }, node, () => G.prism(prof, h), { profile: prof });
       }, 'Querschnitt extrudieren');
+      def('loft', ['...'], (a, node) => {
+        for (const k in a) if (!k.startsWith('$') && k !== 'ruled') throw RunErr(`Unbekannter Parameter „${k}“ (möglich: ruled)`, a.$nodes[k].v);
+        const items = a.$list.map((v, i) => {
+          if (!Array.isArray(v) || v.length !== 2 || !isNumLike(v[1])) throw RunErr('Je Querschnitt ein Paar (Querschnitt, Höhe), z. B. (circle(20), 30)', a.$nodes['$' + i].v);
+          return { prof: toProfile(v[0], a.$nodes['$' + i].v), h: +v[1] };
+        });
+        if (items.length < 2) throw RunErr('loft braucht mindestens zwei Querschnitte', node);
+        for (let i = 1; i < items.length; i++) if (!(items[i].h > items[i - 1].h)) throw RunErr('Die Höhen müssen von Querschnitt zu Querschnitt größer werden', a.$nodes['$' + i].v);
+        const holes = items[0].prof.exact.length;
+        if (items.some(x => x.prof.exact.length !== holes)) throw RunErr('Alle Querschnitte brauchen gleich viele Aussparungen', node);
+        return primSolid('loft', { sections: JSON.stringify(items.map(x => [x.prof.key(), x.h])), ruled: !!a.ruled, $env: a.$env, $nodes: a.$nodes }, node, () => {
+          const body = c => G.loft(items.map(x => G.segs2to3(x.prof.exact[c], p => [p[0], p[1], x.h])), !!a.ruled);
+          let s = body(0);
+          for (let c = 1; c < holes; c++) { const t = body(c), r = G.bool('diff', s, t); del(s, t); s = r; }
+          if (!G.valid(s)) throw new Error('Der Übergang zwischen den Querschnitten durchdringt sich selbst');
+          return s;
+        });
+      }, 'Übergangskörper');
       def('rect', ['w', 'h', 'center', 'r'], (a, node) => {
         const w = num(a.w, node), h = a.h == null ? w : num(a.h, node), c = a.center !== false;
         if (!(w > 0 && h > 0)) throw RunErr('Breite und Höhe müssen größer als 0 sein', node);
@@ -1631,6 +1761,56 @@ function createKernel() {
       def('min', ['...'], (a, node) => Math.min(...a.$list.flat().map(x => num(x, node))));
       def('max', ['...'], (a, node) => Math.max(...a.$list.flat().map(x => num(x, node))));
       def('atan2', ['y', 'x'], (a, node) => Math.atan2(num(a.y, node), num(a.x, node)) / D);
+      // ── measuring, sections
+      const bodyArg = (v, node) => {
+        if (typeof v === 'string') { const p = res.parts.find(x => x.name === v); if (!p) throw RunErr(`Teil „${v}“ gibt es (hier) noch nicht`, node); v = p.solid; }
+        if (Array.isArray(v) && v.length && isSolids(v)) v = unionAll(v, node);
+        if (!(v instanceof Solid)) throw RunErr(`Körper oder Teilname erwartet, gefunden: ${typeName(v)}`, node);
+        if (!v.shape) throw RunErr('Der Körper ist leer', node);
+        return v;
+      };
+      const measured = new Map(); // within one run
+      const measure = (kind, a, b, f, node) => {
+        const k = kind + a.key + b.key;
+        if (!measured.has(k)) { try { measured.set(k, Math.round(f() * 1e6) / 1e6); } catch (e) { throw RunErr(occMsg(e), node); } }
+        return measured.get(k);
+      };
+      def('distance', ['a', 'b'], (a, node) => {
+        if (isPoint(a.a) && isPoint(a.b)) return len(sub(vec3({ x: a.a }, node), vec3({ x: a.b }, node)));
+        if (isPoint(a.a)) [a.a, a.b] = [a.b, a.a];
+        const s = bodyArg(a.a, node);
+        if (isPoint(a.b)) return G.pointDist(s.shape, vec3({ x: a.b }, node));
+        const t = bodyArg(a.b, node);
+        return measure('distance', s, t, () => G.distance(s.shape, t.shape), node);
+      }, 'Kleinster Abstand');
+      def('overlap', ['a', 'b'], (a, node) => {
+        const s = bodyArg(a.a, node), t = bodyArg(a.b, node);
+        if (!boxesMeet(s, t)) return 0;
+        return measure('overlap', s, t, () => { const c = G.bool('intersect', s.shape, t.shape), v = G.volume(c); del(c); return v; }, node);
+      }, 'Gemeinsames Volumen');
+      def('volume', ['body'], (a, node) => volumeOf(bodyArg(a.body, node)), 'Volumen in mm³');
+      def('plane', ['face', 'offset', 'x', 'y', 'z', 'flip'], (a, node) => {
+        const axes = ['x', 'y', 'z'].filter(k => a[k] != null), off = a.offset == null ? 0 : num(a.offset, node);
+        if ((a.face != null ? 1 : 0) + axes.length !== 1) throw RunErr('plane braucht genau eine Angabe: x=, y=, z= oder eine Fläche, z. B. plane(y=25)', node);
+        let p, n;
+        if (a.face != null) {
+          if (!(a.face instanceof Face)) throw RunErr(`plane braucht eine Fläche, z. B. k.face(">Z"), gefunden: ${typeName(a.face)}`, node);
+          n = a.face.normal; p = add(a.face.center, mulS(n, off));
+        } else {
+          // looking directions of the standard views: from the front (y), from the left (x), from above (z)
+          const i = 'xyz'.indexOf(axes[0]);
+          n = [0, 0, 0]; n[i] = i === 2 ? 1 : -1;
+          p = [0, 0, 0]; p[i] = num(a[axes[0]], node) + off;
+        }
+        return new Plane(p, a.flip ? mulS(n, -1).map(v => v + 0) : n);
+      }, 'Schnittebene');
+      def('area', ['p', 'd', 'scale', 'view'], (a, node) => {
+        if (!isPoint(a.p)) throw RunErr('area braucht einen Punkt (x, y, z)', node);
+        const d = num(a.d, node), scale = a.scale == null ? 2 : num(a.scale, node);
+        if (!(d > 0) || !(scale > 0)) throw RunErr('Durchmesser und Maßstab müssen größer als 0 sein', node);
+        if (a.view != null && typeof a.view !== 'string') throw RunErr('view ist "front", "top", "left" oder der Name eines Schnitts', node);
+        return new Area(vec3({ x: a.p }, node), d, scale, a.view || null);
+      }, 'Bereich für eine Einzelheit');
       def('len', ['x'], (a, node) => Array.isArray(a.x) || typeof a.x === 'string' ? a.x.length : 0);
       def('range', ['n'], (a, node) => { const n = Math.round(num(a.n, node)); if (n > 10000) throw RunErr('Bereich zu groß', node); return Array.from({ length: n }, (_, i) => i); });
       def('tol', ['v', 'code'], (a, node) => {
@@ -1679,6 +1859,20 @@ function createKernel() {
           res.metaNodes[st.name] = st;
         } else if (st.k === 'fn') {
           env.vars.set(st.name, new Fn(st.name, st.params, st.body, env));
+        } else if (st.k === 'section' || st.k === 'detail') {
+          const v = evalNode(st.v, env), list = st.k === 'section' ? res.sections : res.details;
+          if (st.k === 'section' && !(v instanceof Plane)) throw RunErr(`section braucht eine Ebene, z. B. plane(y=25), gefunden: ${typeName(v)}`, st.v);
+          if (st.k === 'detail' && !(v instanceof Area)) throw RunErr(`detail braucht einen Bereich, z. B. area((10, 0, 5), d=12, scale=5), gefunden: ${typeName(v)}`, st.v);
+          if (res.sections.concat(res.details).some(x => x.name === st.name)) throw RunErr(`„${st.name}“ gibt es schon als Schnitt oder Einzelheit`, st.nameNode);
+          list.push({ name: st.name, value: v, stmt: st });
+        } else if (st.k === 'check') {
+          const v = evalNode(st.v, env);
+          if (typeof v !== 'boolean') throw RunErr(`check braucht eine Bedingung, z. B. distance(a, b) >= 2, gefunden: ${typeName(v)}`, st.v);
+          // show the measured side of a comparison
+          const cmp = st.v.k === 'bin' && ['<', '>', '<=', '>=', '==', '!='].includes(st.v.op), got = cmp ? show(evalNode(st.v.a, env)) : null;
+          res.checks.push({ name: st.name, ok: v, stmt: st });
+          if (v) res.notes.push({ s: st.s, e: st.e, text: `✓ „${st.name}“ erfüllt` + (got ? ` (${got})` : '') });
+          else res.warnings.push({ s: st.s, e: st.e, msg: `Prüfung „${st.name}“ nicht erfüllt` + (got ? `: ${got} statt ${st.v.op} ${show(evalNode(st.v.b, env))}` : '') });
         } else if (st.k === 'part' || st.k === 'expr') {
           let v = evalNode(st.v, env);
           if (Array.isArray(v) && v.length && v.flat(Infinity).every(x => x instanceof Solid)) v = unionAll(v, st);
@@ -1773,6 +1967,8 @@ function show(v) {
   if (v instanceof Profile) return `Querschnitt (${v.contours.length > 1 ? v.contours.length - 1 + ' Aussparung(en), ' : ''}Fläche ${K.formatNum(v.area(), 2)} mm²)`;
   if (v instanceof Path3) return `Pfad (${v.pts.length} Punkte, Länge ${K.formatNum(v.length(), 2)} mm${v.closed ? ', geschlossen' : ''})`;
   if (v instanceof Face) return `Fläche (Mitte ${show(v.center)}, Normale ${show(v.normal)})`;
+  if (v instanceof Plane) return `Ebene (Punkt ${show(v.p)}, Blick gegen ${show(v.n)})`;
+  if (v instanceof Area) return `Bereich (Mitte ${show(v.p)}, Ø ${show(v.d)}, ${show(v.scale)}:1)`;
   if (v instanceof Solid) return 'Körper';
   if (v instanceof Tol) return v.toString();
   if (typeof v === 'number') return K.formatNum(v, 4);
@@ -1896,6 +2092,38 @@ function partMesh(shape, leaves, leafIndex) {
   }
   return { verts, tri, triLeaf, triN, pos, nrm, lines: new Float32Array(seg), edges, bbox: bb, watertight: true, openEdges: 0 };
 }
+// Part cut by a plane: { key, shape, caps } or null if the plane misses the part. caps are the cut faces:
+// { segs: boundary as 3D segments, pos: triangle corners }. Results are kept for a few parts and planes.
+const sectionCache = new Map();
+K.sectionPart = function (part, plane) {
+  const { p, n } = plane, key = (part.solid ? part.solid.key : part.name) + '|' + p.concat(n).map(v => v.toFixed(6)).join(',');
+  if (sectionCache.has(key)) { const hit = sectionCache.get(key); sectionCache.delete(key); sectionCache.set(key, hit); return hit; }
+  const bb = part.props.bbox, size = len(sub(bb.max, bb.min)) || 1, mid = mulS(add(bb.min, bb.max), 0.5);
+  const h = dot(sub(mid, p), n), R = size + Math.abs(h) + 1;
+  const box = G.box(2 * R, 2 * R, 2 * R, true), half = G.transform(box, M4.mul(planeFrame(sub(mid, mulS(n, h)), n), M4.translate(0, 0, -R)));
+  let shape = null;
+  const caps = [];
+  try {
+    shape = G.bool('intersect', part.shape, half);
+    G.explore(shape, 'face', f => {
+      const q = G.facePlane(f);
+      if (q && dot(q.n, n) > 1 - 1e-9 && Math.abs(dot(sub(q.p, p), n)) < Math.max(1e-6, size * 1e-7)) {
+        const defl = Math.min(0.1, size * 5e-4), e = G.edgeMesh(f, defl), m = G.mesh(f, defl), segs = [];
+        const P = i => [e.lines[i * 3], e.lines[i * 3 + 1], e.lines[i * 3 + 2]];
+        for (let g = 0; g < e.groups.length; g += 3) for (let i = e.groups[g]; i < e.groups[g] + e.groups[g + 1] - 1; i++) segs.push([P(i), P(i + 1)]);
+        const pos = new Float32Array(m.tri.length * 3);
+        for (let i = 0; i < m.tri.length; i++) for (let c = 0; c < 3; c++) pos[i * 3 + c] = m.pos[m.tri[i] * 3 + c];
+        caps.push({ segs, pos });
+      }
+      del(f);
+    });
+  } finally { del(box, half); }
+  const r = caps.length ? { key, shape, caps, plane } : null;
+  if (!r) del(shape);
+  sectionCache.set(key, r);
+  if (sectionCache.size > 40) { const k0 = sectionCache.keys().next().value, old = sectionCache.get(k0); sectionCache.delete(k0); if (old) del(old.shape); }
+  return r;
+};
 // hidden-line projection (exact): visible and hidden edges as 2D polylines in the view basis (r, u)
 K.hlr = function (shape, d, up, hidden) {
   const z = zone();
@@ -2298,7 +2526,13 @@ K.DOCS = {
   cone: { cat: 'Körper', d: 'Kegelstumpf, Achse Z.', sig: ['d1', 'd2', 'h', 'center', 'fn'], p: { d1: 'Durchmesser unten', d2: 'Durchmesser oben (0 = Spitze)', h: 'Höhe' }, ex: 'cone(d1=20, d2=10, h=15)' },
   sphere: { cat: 'Körper', d: 'Kugel um den Ursprung.', sig: ['d', 'fn', 'r'], p: { d: 'Durchmesser (mm)', r: 'Radius statt Durchmesser' }, ex: 'sphere(d=30)' },
   tube: { cat: 'Körper', d: 'Rohrstück, Achse Z.', sig: ['d', 'di', 'h', 'fn'], p: { d: 'Außendurchmesser', di: 'Innendurchmesser', h: 'Länge' }, ex: 'tube(d=40, di=30, h=50)' },
-  extrude: { cat: 'Körper', d: 'Querschnitt in der XY-Ebene um h in +Z verschieben (Prisma).', sig: ['points', 'h'], p: { points: 'Querschnitt: rect(), circle(), polygon(…) oder Punkte', h: 'Höhe (mm)' }, ex: 'extrude(rect(40, 20, r=3) - circle(8), 10)' },
+  extrude: { cat: 'Körper', d: 'Querschnitt in der XY-Ebene um h in +Z verschieben (Prisma).', sig: ['points', 'h', 'taper'], p: { points: 'Querschnitt: rect(), circle(), polygon(…) oder Punkte', h: 'Höhe (mm)', taper: 'Schräge der Seiten in Grad: positiv = nach oben schmaler' }, ex: 'extrude(rect(40, 20, r=3) - circle(8), 10)' },
+  loft: { cat: 'Körper', d: 'Übergangskörper durch zwei oder mehr Querschnitte in verschiedenen Höhen. Jeder Querschnitt ist ein Paar (Querschnitt, Höhe).', sig: ['...'], p: { '...': '(Querschnitt, Höhe)', ruled: 'true: gerade Verbindung statt weichem Verlauf (ab drei Querschnitten)' }, ex: 'loft((rect(40, 30, r=5), 0), (circle(20), 30))' },
+  distance: { cat: 'Messen', d: 'Kleinster Abstand zwischen zwei Körpern, Teilen oder Punkten in mm. 0 = Berührung oder Überschneidung.', sig: ['a', 'b'], p: { a: 'Körper, "Teilname" oder Punkt (x, y, z)', b: 'Körper, "Teilname" oder Punkt (x, y, z)' }, ex: 'distance("Deckel", "Gehäuse")' },
+  overlap: { cat: 'Messen', d: 'Gemeinsames Volumen zweier Körper oder Teile in mm³. 0 = keine Überschneidung.', sig: ['a', 'b'], p: { a: 'Körper oder "Teilname"', b: 'Körper oder "Teilname"' }, ex: 'overlap("Schraube", "Gehäuse")' },
+  volume: { cat: 'Messen', d: 'Volumen eines Körpers oder Teils in mm³.', sig: ['body'], p: { body: 'Körper oder "Teilname"' }, ex: 'volume("Gehäuse")' },
+  plane: { cat: 'Ansicht', d: 'Ebene für section. plane(y=25) schneidet bei y = 25 mit Blick von vorne, x= mit Blick von links, z= mit Blick von oben. Mit einer Fläche: offset mm nach außen, negativ in das Teil hinein.', sig: ['face', 'offset', 'x', 'y', 'z', 'flip'], p: { face: 'Fläche, z. B. k.face(">Z")', offset: 'Abstand von der Fläche (mm), negativ = in das Teil hinein', x: 'Schnitt bei diesem x', y: 'Schnitt bei diesem y', z: 'Schnitt bei diesem z', flip: 'true: von der anderen Seite schauen' }, ex: 'section "A" = plane(y=25)' },
+  area: { cat: 'Ansicht', d: 'Kreisförmiger Bereich für detail, in der Zeichnung vergrößert.', sig: ['p', 'd', 'scale', 'view'], p: { p: 'Mitte (x, y, z)', d: 'Durchmesser des Bereichs (mm)', scale: 'Maßstab, 5 = 5:1', view: '"front", "top", "left" oder Name eines Schnitts, sonst automatisch' }, ex: 'detail "X" = area((78, 25, 28), d=12, scale=5)' },
   revolve: { cat: 'Körper', d: 'Profil um die Z-Achse drehen (Drehteil). Jeder Punkt ist (r, z): r = Abstand zur Achse, z = Höhe.', sig: ['...'], p: { '...': 'Profilpunkt (r, z)', fn: 'Segmente' }, ex: 'revolve((0, 0), (10, 0), (10, 30), (0, 30))' },
   sweep: { cat: 'Körper', d: 'Querschnitt entlang eines Pfades austragen: Rohre, gebogene Profile, Federn, Haken. Der Querschnitt steht immer senkrecht zum Pfad.', sig: ['profile', 'path', 'round'], p: { profile: 'Querschnitt: circle(), ring(), rect(), polygon()', path: 'Pfad: path(…), arc(…), helix(…)', round: 'runde Enden (Halbkugel, nur bei circle): true = beide, "start" oder "ende"' }, ex: 'sweep(circle(5), path((0, 0, 0), (0, 0, 15), (15, 0, 15), r=10), round="ende")' },
   rect: { cat: 'Querschnitt', d: 'Rechteck-Querschnitt, standardmäßig mittig um den Ursprung.', sig: ['w', 'h', 'center', 'r'], p: { w: 'Breite (x)', h: 'Höhe (y)', center: 'false: Ecke im Ursprung', r: 'Eckenradius' }, ex: 'rect(40, 20, r=3)' },
@@ -2329,6 +2563,7 @@ K.DOCS = {
 K.METHOD_DOCS = {
   at: { d: 'Verschieben um (x, y, z) – bei Querschnitten (x, y). Mit mehreren Punkten entsteht an jedem Punkt eine Kopie: .at((8, 8), (72, 8)) oder .at(liste).', sig: ['x', 'y', 'z'], p: { x: 'in X (mm) oder erster Punkt (x, y, z)', y: 'in Y (mm) oder zweiter Punkt', z: 'in Z (mm) oder dritter Punkt' }, ex: '.at(10, 20, 0)' },
   face: { d: 'Ebene Fläche des Körpers als Koordinatensystem für .from(…): Ursprung in der Mitte der Fläche, z zeigt aus dem Material heraus. Von außen gesehen zeigt x nach rechts und y nach oben, bei waagerechten Flächen ist x die X-Richtung.', sig: ['sel', 'at'], p: { sel: '">Z" = äußerste Fläche in Richtung +Z, "<Z" = in Richtung −Z (X, Y genauso)', at: 'Punkt im Inneren der Fläche (x, y, z), statt der Auswahl' }, ex: 'hole(M6).at(10, 0).from(platte.face(">Z"))' },
+  shell: { d: 'Aushöhlen: Wände der Stärke t nach innen, die Außenmaße bleiben. open nennt die offenen Seiten; ohne open entsteht ein geschlossener Hohlraum. Rundungen vor .shell ergeben auch innen Rundungen.', sig: ['t', 'open'], p: { t: 'Wandstärke (mm)', open: 'offene Seite, z. B. ">Z", oder mehrere: [">Z", "<X"]' }, ex: 'box(80, 50, 30).shell(2, open=">Z")' },
   rot: { d: 'Drehen um die X-, dann Y-, dann Z-Achse (Grad) – bei Querschnitten ein Winkel. Ohne pivot um den Ursprung des Koordinatensystems, in dem .rot steht (vor .at also um den eigenen Ursprung).', sig: ['x', 'y', 'z', 'pivot'], p: { x: 'um X (°)', y: 'um Y (°)', z: 'um Z (°)', pivot: 'Drehpunkt (x, y, z) oder ein Körper (dessen Ursprung), Standard: (0, 0, 0)' }, ex: '.rot(0, 0, 45, pivot=(40, 20, 0))' },
   mirror: { d: 'Spiegeln an der Ebene mit dieser Normalen, durch den Ursprung oder durch pivot.', sig: ['x', 'y', 'z', 'pivot'], p: { pivot: 'Punkt auf der Spiegelebene (x, y, z) oder Körper' }, ex: '.mirror(1, 0, 0, pivot=(50, 0, 0))' },
   scale: { d: 'Gleichmäßig skalieren; mit pivot um diesen Punkt.', sig: ['x', 'y', 'z', 'pivot'], p: { pivot: 'fester Punkt (x, y, z) oder Körper, Standard: Ursprung' }, ex: '.scale(2)' },
@@ -2344,6 +2579,9 @@ K.KEYWORD_DOCS = {
   let: 'let NAME = AUSDRUCK – Zwischenergebnis benennen; geht auch mitten im Ausdruck: „- let b1 = cbore(M8).at(12, 12, t)“ (dort bindet der Wert enger als + und -, sonst Klammern setzen)',
   part: 'part "Name" = KÖRPER – ein Teil des Modells (eigene Zeichnung, eigene Masse)',
   meta: 'meta titel = "…" – Angaben für das Schriftfeld (titel, sachnummer, ersteller, genehmigt, firma, status, toleranz)',
+  section: 'section "A" = plane(y=25) – Schnitt: in der Zeichnung mit Schraffur, im 3D-Fenster einschaltbar',
+  detail: 'detail "X" = area((x, y, z), d=12, scale=5) – vergrößerte Einzelheit in der Zeichnung',
+  check: 'check "Name" = BEDINGUNG – warnt, wenn die Bedingung nicht (mehr) stimmt, z. B. distance(a, b) >= 2',
   fn: 'fn NAME(a, b = 2) = AUSDRUCK – eigene Funktion',
   for: 'for i in 0..3: AUSDRUCK – Liste aus Wiederholungen; Körper-Listen gehen direkt mit + und -: „- (for i in 0..3: hole(5).at(10*i, 0))“',
 };

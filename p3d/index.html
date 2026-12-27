@@ -113,6 +113,10 @@ main { flex: 1; display: flex; min-height: 0; }
 #tools hr { border: 0; border-top: 1px solid var(--line); margin: 2px 4px; }
 #viewPad { position: absolute; right: 8px; top: 8px; display: grid; grid-template-columns: repeat(3, 44px); gap: 3px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 4px; font-size: 11px; box-shadow: 0 2px 10px #0002; }
 #viewPad button { padding: 4px 0; font-size: 11px; }
+#cutPad { position: absolute; right: 8px; top: 104px; max-width: 200px; display: flex; flex-wrap: wrap; align-items: center; gap: 3px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 4px 6px; font-size: 11px; box-shadow: 0 2px 10px #0002; }
+#cutPad.hidden { display: none; }
+#cutPad button { padding: 4px 8px; font-size: 11px; }
+#cutPad button.on { background: var(--accent); color: #fff; }
 #hint { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; font-size: 12px; color: var(--muted); pointer-events: none; max-width: 80%; text-align: center; }
 #toast { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 6px 14px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 30; max-width: 80%; }
 #toast.show { opacity: 0.95; }
@@ -203,6 +207,7 @@ html.viewer #edPane, html.viewer #insp, html.viewer #tools, html.viewer .split, 
       <button data-act="ex:halter">Kabelhalter (3D-Druck, Muster)</button>
       <button data-act="ex:rohr">Rohrbogen mit Flanschen (Querschnitt entlang Pfad)</button>
       <button data-act="ex:feder">Druckfeder (Schraubenlinie)</button>
+      <button data-act="ex:gehaeuse">Gehäuse mit Deckel (Wandstärke, Schnitte)</button>
     </div>
   </div>
   <div class="menu"><button id="bExport" aria-haspopup="true">Export ▾</button>
@@ -247,6 +252,7 @@ html.viewer #edPane, html.viewer #insp, html.viewer #tools, html.viewer .split, 
         <button data-v="left" title="Seitenansicht von links (4)">Links</button><button data-v="front" title="Vorderansicht (1)">Vorne</button><button data-v="right" title="von rechts (6)">Rechts</button>
         <button data-v="ortho" title="Parallel-/Zentralprojektion (O)">Ortho</button><button data-v="bottom" title="Untersicht">Unten</button><button data-v="back" title="Rückansicht">Hinten</button>
       </div>
+      <div id="cutPad" class="hidden"></div>
       <div id="hint"></div>
       <div id="toast"></div>
     </div>
@@ -306,7 +312,7 @@ if (VIEWER) document.documentElement.classList.add('viewer');
 
 // ───────────────────────────── examples ─────────────────────────────
 const EXAMPLES = {
-  lagerbock: `# p3s 0.2
+  lagerbock: `# p3s 0.3
 # Lagerbock – Beispiel für Pauls 3D
 # Tipp: Bohrung im 3D-Fenster anklicken und an den Pfeilen ziehen.
 meta titel = "Lagerbock"
@@ -328,7 +334,7 @@ part "Lagerbock" = let platte = box(L, B, t, chamfer=1).material("S235JR")
   - cbore(M8).at((12, 12, t), (L - 12, 12, t), (12, B - 12, t), (L - 12, B - 12, t))   # vier Positionen
   - thread(M6, depth=10).at((12 - L/2, 0), (L/2 - 12, 0)).from(platte.face(">Z"))      # ab Mitte der Oberseite
 `,
-  verbindung: `# p3s 0.2
+  verbindung: `# p3s 0.3
 # Schraubverbindung M8 – Baugruppe aus Normteilen
 meta titel = "Schraubverbindung M8"
 meta sachnummer = "PW-0100"
@@ -345,7 +351,7 @@ part "Scheibe" = washer(M8).from(bohrung)
 part "Schraube" = screw(M8, l=30).at(0, 0, M8.washer.h).from(bohrung).material("8.8")
 part "Mutter" = nut(M8).rot(0, 0, 30).at(0, 0, -t1 - t2 - M8.nut.m).from(bohrung).material("8.8")
 `,
-  welle: `# p3s 0.2
+  welle: `# p3s 0.3
 # Antriebswelle – Drehteil aus einem Profil (r, z)
 meta titel = "Antriebswelle"
 meta sachnummer = "PW-0002"
@@ -361,7 +367,7 @@ part "Welle" = revolve((0, 0), (d1/2 - 1, 0), (d1/2, 1), (d1/2, 30), (d2/2, 30),
   - thread(M6, depth=12).rot(0, -90, 0)
   - thread(M5, depth=10).rot(0, 90, 0).at(l, 0, 0)
 `,
-  halter: `# p3s 0.2
+  halter: `# p3s 0.3
 # Kabelhalter für den 3D-Druck – Parameter und Muster
 meta titel = "Kabelhalter"
 meta sachnummer = "PW-0300"
@@ -377,7 +383,7 @@ part "Kabelhalter" = box(laenge, 24, 16, chamfer=1).material("PETG")
   - cbore(M4).at(4, 12, 6)
   - cbore(M4).at(laenge - 4, 12, 6)
 `,
-  rohr: `# p3s 0.2
+  rohr: `# p3s 0.3
 # Rohrbogen mit Flanschen – Querschnitt entlang eines Pfades (sweep)
 meta titel = "Rohrbogen mit Flanschen"
 meta sachnummer = "PW-0400"
@@ -395,7 +401,7 @@ part "Rohrbogen" = sweep(ring(da, da - 2*s), weg).material("1.4301")
 part "Flansch A" = flansch.rot(0, -90, 0).material("1.4301")
 part "Flansch B" = flansch.at(120, 90, 70).material("1.4301")
 `,
-  feder: `# p3s 0.2
+  feder: `# p3s 0.3
 # Druckfeder – Kreisquerschnitt entlang einer Schraubenlinie
 meta titel = "Druckfeder"
 meta sachnummer = "PW-0410"
@@ -407,7 +413,32 @@ param n = 6 in 2..20        # Windungen
 
 part "Feder" = sweep(circle(d), helix(d=Dm, pitch=P, turns=n)).material("C45")
 `,
-  neu: `# p3s 0.2
+  gehaeuse: `# p3s 0.3
+# Gehäuse mit Deckel – Wandstärke, Schnitte und Prüfung
+# Tipp: Schnitt A im 3D-Fenster einschalten und die Zeichnung ansehen.
+meta titel = "Kleingehäuse"
+meta sachnummer = "PW-0200"
+meta ersteller = "P. Muster"
+
+param L = 80 in 50..150    # Länge
+param B = 50 in 40..100    # Breite
+param H = 30 in 20..60     # Höhe
+param w = 2 in 1..4        # Wandstärke
+param spiel = 0.2          # Spiel des Deckels je Seite
+
+part "Gehäuse" = let g = box(L, B, H).fillet(6, "|Z").shell(w, open=">Z")
+  + tube(d=7, di=2.5, h=H - 8).at((9, B/2, 0), (L - 9, B/2, 0))   # Schraubdome
+  - hole(8, depth=w + 0.5, tip=false).from(g.face("<X"))         # Kabeldurchgang
+part "Deckel" = box(L, B, w).fillet(6, "|Z").at(0, 0, H)
+  + extrude(rect(L - 2w - 2spiel, B - 2w - 2spiel, r=6 - w - spiel), 3).at(L/2, B/2, H - 3)
+
+section "A" = plane(y=B/2)
+section "B" = plane(g.face("<X"), -9)
+detail "X" = area((L - 1, B/2, 1), d=8, scale=4)
+
+check "Deckel passt" = overlap("Deckel", "Gehäuse") == 0
+`,
+  neu: `# p3s 0.3
 meta titel = "Neues Teil"
 
 param L = 60   # Länge
@@ -420,7 +451,7 @@ const kern = K.createKernel();
 const S = {
   src: '', res: null, good: null, selUid: null, sel: null, hover: null, tool: 'select', tab: 'model',
   topt: { size: 'M6', fit: 'mittel', depth: '', mode: 'add', bind: true, bw: 20, bh: 20, cd: 20, ch: 20 },
-  docId: null, snap: 1, ortho: false,
+  docId: null, snap: 1, ortho: false, cut: null, // cut: name of the section shown in 3D
 };
 const listeners = {};
 const emit = (ev, data) => (listeners[ev] || []).forEach(f => { try { f(data); } catch (e) { console.error(e); } });
@@ -428,7 +459,7 @@ const emit = (ev, data) => (listeners[ev] || []).forEach(f => { try { f(data); }
 // ───────────────────────────── editor ─────────────────────────────
 const ta = $('#code'), hl = $('#hl'), gut = $('#gutter');
 const KW = new Set(['param', 'let', 'part', 'meta', 'fn', 'for', 'in', 'true', 'false']);
-const FN = new Set(['box', 'cylinder', 'cone', 'sphere', 'tube', 'extrude', 'revolve', 'hole', 'thread', 'cbore', 'screw', 'nut', 'washer', 'union', 'diff', 'intersect', 'linear', 'polar', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'sqrt', 'abs', 'floor', 'ceil', 'round', 'min', 'max', 'len', 'range', 'tol', 'pi', 'rect', 'circle', 'ring', 'polygon', 'path', 'arc', 'helix', 'sweep']);
+const FN = new Set(['loft', 'distance', 'overlap', 'volume', 'plane', 'area', 'box', 'cylinder', 'cone', 'sphere', 'tube', 'extrude', 'revolve', 'hole', 'thread', 'cbore', 'screw', 'nut', 'washer', 'union', 'diff', 'intersect', 'linear', 'polar', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'sqrt', 'abs', 'floor', 'ceil', 'round', 'min', 'max', 'len', 'range', 'tol', 'pi', 'rect', 'circle', 'ring', 'polygon', 'path', 'arc', 'helix', 'sweep']);
 const TOKRE = /(#[^\n]*|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|("(?:[^"\\\n]|\\.)*"?)|((?:\d+(?:\.(?!\.)\d*)?|\.\d+)(?:[eE][+-]?\d+)?(?:mm|cm|deg|in|m|°)?)|([A-Za-z_À-ɏ][\wÀ-ɏ]*)|([+\-*/%^&|=<>!?:.,()[\]{}]+)/g;
 function tokenize(src) {
   const out = [];
@@ -437,7 +468,7 @@ function tokenize(src) {
   while ((m = TOKRE.exec(src))) {
     let cls = null;
     if (m[1]) cls = 'c-com'; else if (m[2]) cls = 'c-str'; else if (m[3]) cls = 'c-num';
-    else if (m[4]) { const w = m[4]; cls = prevDot ? 'c-mth' : KW.has(w) ? 'c-kw' : /^M\d+$/.test(w) ? 'c-thr' : FN.has(w) ? 'c-fn' : null; }
+    else if (m[4]) { const w = m[4]; cls = prevDot ? 'c-mth' : KW.has(w) || (K.VIEW_KEYWORDS.has(w) && /^\s*"/.test(src.slice(TOKRE.lastIndex, TOKRE.lastIndex + 20))) ? 'c-kw' : /^M\d+$/.test(w) ? 'c-thr' : FN.has(w) ? 'c-fn' : null; }
     else if (m[5]) cls = 'c-op';
     prevDot = !!(m[5] && m[5].endsWith('.'));
     if (cls) out.push({ s: m.index, e: m.index + m[0].length, cls });
@@ -699,7 +730,9 @@ function completions(src, pos, force) {
     let list = null;
     if (/\.material\(\s*$/.test(before)) list = MATS().map(m => ({ label: m, insert: m, detail: K.NORM.MATERIALS[m].label }));
     else if (/\.from\(\s*$/.test(before)) { const r = fresh() || S.good; list = (r ? r.parts : []).map(p => ({ label: p.name, insert: p.name, detail: 'Teil' })); }
-    else if (/\.face\(\s*$/.test(before)) list = [['>Z', 'oben'], ['<Z', 'unten'], ['<Y', 'vorne'], ['>Y', 'hinten'], ['<X', 'links'], ['>X', 'rechts']].map(([m, d]) => ({ label: m, insert: m, detail: `äußerste Fläche ${d}` }));
+    else if (/view\s*=\s*$/.test(before)) list = [['front', 'Vorderansicht'], ['top', 'Draufsicht'], ['left', 'Seitenansicht'], ...((fresh() || S.good || { sections: [] }).sections.map(x => [x.name, 'Schnitt']))].map(([m, d]) => ({ label: m, insert: m, detail: d }));
+    else if (/\b(distance|overlap|volume)\([^()]*$/.test(before)) { const r = fresh() || S.good; list = (r ? r.parts : []).map(p => ({ label: p.name, insert: p.name, detail: 'Teil' })); }
+    else if (/\.face\(\s*$|\.shell\([^()]*open\s*=\s*\[?[^()\]]*$/.test(before)) list = [['>Z', 'oben'], ['<Z', 'unten'], ['<Y', 'vorne'], ['>Y', 'hinten'], ['<X', 'links'], ['>X', 'rechts']].map(([m, d]) => ({ label: m, insert: m, detail: `äußerste Fläche ${d}` }));
     else if (/fit\s*=\s*$/.test(before)) list = ['fein', 'mittel', 'grob'].map(m => ({ label: m, insert: m, detail: 'ISO 273' }));
     else if (/tol\([^,]*,\s*$/.test(before)) list = ['H7', 'H8', 'G7', 'F8', 'JS7', 'h6', 'h7', 'g6', 'f7', 'js6', 'k6', 'n6', 'p6'].map(m => ({ label: m, insert: m, detail: 'ISO 286' }));
     else if (/meta\s+toleranz\s*=\s*$/.test(before)) list = ['f', 'm', 'c', 'v'].map(c => ({ label: 'ISO 2768-' + c, insert: 'ISO 2768-' + c, detail: 'Allgemeintoleranz' }));
@@ -852,7 +885,7 @@ function doEval() {
   const stale = !!(res.errors.length && !res.parts.length && S.good && S.good !== res && S.good.parts.length);
   S.stale = stale;
   wrap.classList.toggle('stale', stale);
-  if (!stale) { uploadMeshes(); renderInspector(); }
+  if (!stale) { uploadMeshes(); updateCut(); renderInspector(); }
   updateStatus();
   if (S.tab === 'draw') scheduleDrawing();
   if (!S.fitted && res.parts.length) { S.fitted = true; fitView(); }
@@ -956,13 +989,15 @@ if (gl) {
   PM = shader(`#version 300 es
 in vec3 p; in vec3 n; in float leaf;
 uniform mat4 mvp; uniform mat4 view;
-out vec3 vn; out float vl; out vec3 vp;
-void main(){ gl_Position = mvp * vec4(p, 1.0); vn = mat3(view) * n; vl = leaf; vp = (view * vec4(p, 1.0)).xyz; }`, `#version 300 es
+out vec3 vn; out float vl; out vec3 vp; out vec3 wp;
+void main(){ gl_Position = mvp * vec4(p, 1.0); vn = mat3(view) * n; vl = leaf; vp = (view * vec4(p, 1.0)).xyz; wp = p; }`, `#version 300 es
 precision highp float;
-in vec3 vn; in float vl; in vec3 vp;
+in vec3 vn; in float vl; in vec3 vp; in vec3 wp;
+uniform vec4 clip; uniform float cap;
 uniform vec3 color; uniform float sel; uniform float hov; uniform vec3 selc; uniform float alpha;
 out vec4 o;
 void main(){
+  if (dot(wp, clip.xyz) > clip.w) discard;
   vec3 N = normalize(vn); if (!gl_FrontFacing) N = -N;
   vec3 V = normalize(-vp);
   vec3 L1 = normalize(vec3(0.35, 0.55, 1.0));
@@ -972,16 +1007,47 @@ void main(){
   if (abs(vl - sel) < 0.5) c = mix(c, selc, 0.62);
   else if (abs(vl - hov) < 0.5) c = mix(c, selc, 0.32);
   float sp = pow(max(dot(reflect(-L1, N), V), 0.0), 48.0) * 0.22;
+  if (cap > 0.5) { c = mix(c, vec3(1.0), 0.25); sp = 0.0; if (mod(gl_FragCoord.x - gl_FragCoord.y, 14.0) < 1.8) c *= 0.45; } // hatched cut face
   o = vec4(c * d + sp, alpha);
 }`);
   PL = shader(`#version 300 es
-in vec3 p; uniform mat4 mvp;
-void main(){ gl_Position = mvp * vec4(p, 1.0); gl_Position.z -= 4e-5 * gl_Position.w; }`, `#version 300 es
-precision highp float; uniform vec4 color; out vec4 o; void main(){ o = color; }`);
+in vec3 p; uniform mat4 mvp; out vec3 wp;
+void main(){ wp = p; gl_Position = mvp * vec4(p, 1.0); gl_Position.z -= 4e-5 * gl_Position.w; }`, `#version 300 es
+precision highp float; uniform vec4 color; uniform vec4 clip; in vec3 wp; out vec4 o; void main(){ if (dot(wp, clip.xyz) > clip.w) discard; o = color; }`);
 }
-const G = { parts: [], ghost: null };
+const G = { parts: [], ghost: null, caps: [] };
 function buf(data, target) { const b = gl.createBuffer(); gl.bindBuffer(target || gl.ARRAY_BUFFER, b); gl.bufferData(target || gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); return b; }
 function freeG() { for (const p of G.parts) for (const b of [p.pos, p.nrm, p.leaf, p.edges]) gl.deleteBuffer(b); G.parts = []; }
+// ── section shown in 3D: the display is clipped at the plane, the cut faces come exactly from the kernel
+const NO_CLIP = [0, 0, 0, 1];
+function clipOf() { const c = S.cutPlane; return c ? [...c.n, K.vec.dot(c.p, c.n) + 1e-4] : NO_CLIP; }
+function isCutAway(p) { const c = S.cutPlane; return !!c && K.vec.dot(K.vec.sub(p, c.p), c.n) > 1e-3; }
+// turn the camera when the cut faces point away from the viewer
+function faceCut() {
+  if (!S.cutPlane) return;
+  const n = S.cutPlane.n, eye = [Math.cos(cam.el) * Math.cos(cam.az), Math.cos(cam.el) * Math.sin(cam.az), Math.sin(cam.el)];
+  if (K.vec.dot(n, eye) > 0.25) return;
+  const deg = Math.PI / 180, steep = Math.abs(n[2]) > 0.9;
+  animateTo(steep ? cam.az : Math.atan2(n[1], n[0]) + 35 * deg, steep ? Math.sign(n[2]) * 40 * deg : Math.max(-60 * deg, Math.min(60 * deg, Math.asin(n[2]) + 25 * deg)));
+}
+function updateCut() {
+  const secs = S.res ? S.res.sections : [], sec = secs.find(x => x.name === S.cut) || null;
+  S.cutPlane = sec ? sec.value : null; S.caps = [];
+  if (gl) for (const c of G.caps) { gl.deleteBuffer(c.pos); gl.deleteBuffer(c.edges); }
+  G.caps = [];
+  if (sec) for (const part of S.res.parts) {
+    let cut = null;
+    try { cut = K.sectionPart(part, sec.value); } catch (e) { toast('Schnitt fehlgeschlagen: ' + K.occMsg(e)); }
+    for (const c of cut ? cut.caps : []) {
+      S.caps.push({ part, pos: c.pos });
+      if (gl) G.caps.push({ pos: buf(c.pos), n: c.pos.length / 3, edges: buf(new Float32Array(c.segs.flat(2))), ne: c.segs.length * 2, color: hexRGB(part.color) });
+    }
+  }
+  const pad = $('#cutPad');
+  pad.innerHTML = '';
+  pad.classList.toggle('hidden', !secs.length);
+  if (secs.length) pad.append(el('span', { class: 'muted' }, 'Schnitt'), ...[null, ...secs.map(x => x.name)].map(n => el('button', { class: n === (sec ? sec.name : null) ? 'on' : '', 'data-cut': n || '', title: n ? `Schnitt ${n} zeigen` : 'Ganzes Modell zeigen', onclick: () => { S.cut = n; updateCut(); faceCut(); requestDraw(); } }, n || 'aus')));
+}
 function uploadMeshes() {
   if (!gl) return;
   freeG();
@@ -1069,6 +1135,7 @@ function draw() {
     gl.uniformMatrix4fv(PM.u.mvp, false, VP); gl.uniformMatrix4fv(PM.u.view, false, VIEW);
     gl.uniform1f(PM.u.sel, S.sel ? S.sel.id : -9); gl.uniform1f(PM.u.hov, S.hover ? S.hover.id : -9);
     gl.uniform3fv(PM.u.selc, hexRGB(cssVar('--accent') || '#2f6fdb')); gl.uniform1f(PM.u.alpha, 1);
+    const clip = clipOf(); gl.uniform4fv(PM.u.clip, clip); gl.uniform1f(PM.u.cap, 0);
     gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 2);
     const ap = gl.getAttribLocation(PM.p, 'p'), an = gl.getAttribLocation(PM.p, 'n'), al = gl.getAttribLocation(PM.p, 'leaf');
     for (const g of G.parts) {
@@ -1079,12 +1146,20 @@ function draw() {
       gl.drawArrays(gl.TRIANGLES, 0, g.n);
     }
     gl.disableVertexAttribArray(an); gl.disableVertexAttribArray(al);
+    if (G.caps.length) {
+      gl.uniform4fv(PM.u.clip, NO_CLIP); gl.uniform1f(PM.u.cap, 1);
+      gl.vertexAttrib3f(an, ...S.cutPlane.n); gl.vertexAttrib1f(al, -99);
+      for (const c of G.caps) { gl.uniform3fv(PM.u.color, c.color); gl.bindBuffer(gl.ARRAY_BUFFER, c.pos); gl.vertexAttribPointer(ap, 3, gl.FLOAT, false, 0, 0); gl.drawArrays(gl.TRIANGLES, 0, c.n); }
+      gl.uniform1f(PM.u.cap, 0);
+    }
     gl.disable(gl.POLYGON_OFFSET_FILL);
     const dark = document.documentElement.classList.contains('dark');
-    for (const g of G.parts) lines(g.edges, g.ne, dark ? [0.01, 0.015, 0.02, 1] : [0.05, 0.06, 0.08, 1]);
+    const edgeCol = dark ? [0.01, 0.015, 0.02, 1] : [0.05, 0.06, 0.08, 1];
+    for (const g of G.parts) lines(g.edges, g.ne, edgeCol, clip);
+    for (const c of G.caps) lines(c.edges, c.ne, edgeCol);
     if (G.ghost) {
       gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
-      gl.useProgram(PM.p);
+      gl.useProgram(PM.p); gl.uniform4fv(PM.u.clip, NO_CLIP);
       gl.uniform3fv(PM.u.color, G.ghost.neg ? [0.9, 0.45, 0.15] : hexRGB(cssVar('--accent'))); gl.uniform1f(PM.u.alpha, 0.16); gl.uniform1f(PM.u.sel, -9); gl.uniform1f(PM.u.hov, -9);
       gl.bindBuffer(gl.ARRAY_BUFFER, G.ghost.pos); gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap, 3, gl.FLOAT, false, 0, 0);
       gl.vertexAttrib3f(an, 0, 0, 1); gl.vertexAttrib1f(al, -9);
@@ -1123,10 +1198,10 @@ function drawGrid() {
   for (const [a, c] of [[ax, [0.85, 0.2, 0.2, 0.9]], [ay, [0.2, 0.65, 0.25, 0.9]], [az, [0.2, 0.4, 0.9, 0.9]]]) { const b = buf(a); lines(b, 2, c); gl.deleteBuffer(b); }
   gl.depthMask(true); gl.disable(gl.BLEND);
 }
-function lines(b, n, color) {
+function lines(b, n, color, clip) {
   if (!n) return;
   gl.useProgram(PL.p);
-  gl.uniformMatrix4fv(PL.u.mvp, false, VP); gl.uniform4fv(PL.u.color, color);
+  gl.uniformMatrix4fv(PL.u.mvp, false, VP); gl.uniform4fv(PL.u.color, color); gl.uniform4fv(PL.u.clip, clip || NO_CLIP);
   const ap = gl.getAttribLocation(PL.p, 'p');
   gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap, 3, gl.FLOAT, false, 0, 0);
   gl.drawArrays(gl.LINES, 0, n);
@@ -1165,11 +1240,16 @@ function pick(x, y) {
     if (!rayBox(r, bb)) continue;
     for (let t = 0; t < T.length; t += 3) {
       const h = triHit(r, V[T[t]], V[T[t + 1]], V[T[t + 2]]);
-      if (h != null && (!best || h < best.t)) best = { t: h, part: p, tri: t / 3 };
+      if (h != null && (!best || h < best.t) && !(S.cutPlane && isCutAway(K.vec.add(r.o, K.vec.mulS(r.d, h))))) best = { t: h, part: p, tri: t / 3 };
     }
+  }
+  for (const c of S.caps || []) for (let i = 0; i < c.pos.length; i += 9) { // cut faces hide what lies behind them
+    const P = c.pos, h = triHit(r, [P[i], P[i + 1], P[i + 2]], [P[i + 3], P[i + 4], P[i + 5]], [P[i + 6], P[i + 7], P[i + 8]]);
+    if (h != null && (!best || h <= best.t + 1e-4)) best = { t: h, part: c.part, cap: true };
   }
   if (!best) return null;
   const p = best.part;
+  if (best.cap) return { point: K.vec.add(r.o, K.vec.mulS(r.d, best.t)), normal: S.cutPlane.n, part: p, leaf: null, cap: true, ray: r };
   const lid = p.mesh.triLeaf[best.tri];
   return { point: K.vec.add(r.o, K.vec.mulS(r.d, best.t)), normal: p.mesh.triN[best.tri], part: p, leaf: lid >= 0 ? S.res.leaves[lid] : null, ray: r };
 }
@@ -1201,7 +1281,7 @@ function groundHit(x, y, z0) {
 }
 
 // ───────────────────────────── selection ─────────────────────────────
-const KIND = { fillet: 'Rundung', chamfer: 'Fase', sweep: 'Austragung entlang Pfad', box: 'Quader', cylinder: 'Zylinder', cone: 'Kegel', sphere: 'Kugel', tube: 'Rohr', extrude: 'Extrusion', revolve: 'Drehkörper', hole: 'Bohrung', thread: 'Gewindebohrung', cbore: 'Senkbohrung', screw: 'Zylinderschraube', nut: 'Sechskantmutter', washer: 'Scheibe' };
+const KIND = { shell: 'Wandstärke', loft: 'Übergangskörper', fillet: 'Rundung', chamfer: 'Fase', sweep: 'Austragung entlang Pfad', box: 'Quader', cylinder: 'Zylinder', cone: 'Kegel', sphere: 'Kugel', tube: 'Rohr', extrude: 'Extrusion', revolve: 'Drehkörper', hole: 'Bohrung', thread: 'Gewindebohrung', cbore: 'Senkbohrung', screw: 'Zylinderschraube', nut: 'Sechskantmutter', washer: 'Scheibe' };
 function select(l, o) {
   o = o || {};
   S.sel = l || null; S.selUid = l ? l.uid : null;
@@ -1397,6 +1477,7 @@ const ROT_FOR = n => { // rotation mapping local +Z onto n
 };
 function toolTarget(x, y) {
   const h = pick(x, y);
+  if (h && h.cap) return { bad: 'Das ist eine Schnittfläche, keine Fläche des Teils' };
   if (h) {
     const n = axisSnap(h.normal);
     if (!n) return S.topt.bind ? { p: h.point, n: h.normal, part: h.part, hit: h, sloped: true } : { bad: 'Schräge Fläche: dafür „an Fläche binden“ einschalten' };
@@ -1428,6 +1509,7 @@ function edgeAt(x, y) {
           if (!S.ortho) { const za = K.vec.dot(K.vec.sub(e.pts[i], eye), fwd), zb = K.vec.dot(K.vec.sub(e.pts[i + 1], eye), fwd); const den = (1 - t) * zb + t * za; if (den > 1e-9) tw = t * za / den; }
           const w = K.vec.lerp(e.pts[i], e.pts[i + 1], tw);
           if (K.vec.len(K.vec.sub(w, eye)) > hitD + size * 0.01 + 0.2) continue; // hidden behind a face
+          if (isCutAway(w)) continue;
           bd = d; best = { e, part: p, pi };
         }
       }
@@ -1577,7 +1659,7 @@ let drag = null, dragInfo = null, downAt = null;
 function local(e) { const r = wrap.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
 wrap.addEventListener('contextmenu', e => e.preventDefault());
 wrap.addEventListener('pointerdown', e => {
-  if (e.target.closest('#tools, #viewPad')) return;
+  if (e.target.closest('#tools, #viewPad, #cutPad')) return;
   const [x, y] = local(e);
   wrap.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, { x, y });
@@ -1760,6 +1842,7 @@ const ARGS = {
   box: [['x', 'Länge X'], ['y', 'Breite Y'], ['z', 'Höhe Z'], ['chamfer', 'Fase']],
   cylinder: [['d', 'Ø'], ['h', 'Höhe']], cone: [['d1', 'Ø unten'], ['d2', 'Ø oben'], ['h', 'Höhe']], sphere: [['d', 'Ø']], tube: [['d', 'Ø außen'], ['di', 'Ø innen'], ['h', 'Höhe']],
   hole: [['size', 'Größe'], ['fit', 'Reihe'], ['depth', 'Tiefe'], ['chamfer', 'Fase']], thread: [['size', 'Größe'], ['depth', 'Gewindetiefe']],
+  shell: [['t', 'Wandstärke']], extrude: [['h', 'Höhe'], ['taper', 'Schräge °']],
   fillet: [['r', 'Radius']], chamfer: [['r', 'Fasenlänge']], cbore: [['size', 'Größe'], ['depth', 'Tiefe']],
   screw: [['size', 'Größe'], ['l', 'Länge']], nut: [['size', 'Größe']], washer: [['size', 'Größe']],
 };
@@ -1827,7 +1910,7 @@ function renderInspector() {
     if (l.edgeOp) {
       sSel.append(fl);
       const eo = l.edgeOp;
-      sSel.append(el('div', { class: 'muted mt6' }, `${eo.n} Kante${eo.n === 1 ? '' : 'n'} · ` + (eo.at ? `durch (${eo.at.map(v => fmtDE(v, 1)).join('; ')})` : eo.sels.length ? 'Auswahl ' + eo.sels.join(', ') : 'alle Kanten')));
+      sSel.append(el('div', { class: 'muted mt6' }, eo.shell ? (eo.sels.length ? 'offen: ' + eo.sels.join(', ') : 'geschlossener Hohlraum') : `${eo.n} Kante${eo.n === 1 ? '' : 'n'} · ` + (eo.at ? `durch (${eo.at.map(v => fmtDE(v, 1)).join('; ')})` : eo.sels.length ? 'Auswahl ' + eo.sels.join(', ') : 'alle Kanten')));
       const s0 = l.node.fn.nameS - 1;
       sSel.append(el('div', { class: 'row mt6' },
         el('button', { onclick: () => { ta.focus(); ta.setSelectionRange(s0, l.nodeE); scrollToPos(s0); flashCode(s0, l.nodeE); } }, 'Im Skript zeigen'),
@@ -2242,6 +2325,17 @@ Tasten: V Auswahl · B Quader · C Zylinder · H Bohrung · G Gewinde · Entf l�
 <pre>part "Platte" = let p = box(L, 40, 10)
   - hole(M6).at((-20, 0), (20, 0)).from(p.face("&gt;Z"))   # bleibt mittig, auch wenn L sich ändert</pre>
 <p><code>.face("&gt;Z")</code> ist die äußerste ebene Fläche in Richtung +Z, <code>"&lt;Z"</code> die in Richtung −Z (X und Y genauso), <code>.face(at=(x, y, z))</code> die Fläche an diesem Punkt, auch schräg. Der Ursprung liegt in der Mitte der Fläche, z zeigt aus dem Material heraus. Von außen gesehen zeigt x nach rechts und y nach oben. Bohrungen und Nuten verschieben die Mitte nicht. Steht der Cursor in <code>.face(…)</code>, zeigt das 3D-Fenster die Achsen. Die Werkzeuge schreiben solche Bezüge selbst, wenn „an Fläche binden“ eingeschaltet ist.</p>
+<h3>Hohlkörper und Übergänge</h3>
+<pre>part "Dose" = box(80, 50, 30).fillet(4, "|Z").shell(2, open="&gt;Z")   # 2 mm Wand, oben offen
+part "Trichter" = loft((rect(40, 30, r=5), 0), (circle(20), 30))       # (Querschnitt, Höhe), …
+part "Fuß" = extrude(circle(20), 10, taper=5)                          # Seiten um 5° schräg</pre>
+<p><code>.shell</code> höhlt nach innen aus, die Außenmaße bleiben. Mehrere offene Seiten: <code>open=["&gt;Z", "&lt;X"]</code>, ohne <code>open</code> entsteht ein geschlossener Hohlraum.</p>
+<h3>Schnitte, Einzelheiten, Prüfungen</h3>
+<pre>section "A" = plane(y=25)                          # Blick von vorne; x= von links, z= von oben
+section "B" = plane(k.face("&lt;X"), -10)             # 10 mm hinter der linken Fläche
+detail "X" = area((78, 25, 28), d=12, scale=5)     # Bereich Ø 12 im Maßstab 5:1
+check "Luft" = distance("Deckel", "Platine") &gt;= 2  # warnt, wenn es nicht mehr stimmt</pre>
+<p>Schnitte erscheinen in der Zeichnung und lassen sich im 3D-Fenster rechts oben einschalten. <code>flip=true</code> schaut von der anderen Seite. <code>distance</code>, <code>overlap</code> (gemeinsames Volumen) und <code>volume</code> messen Körper oder Teile nach Name; allein in einer Zeile zeigen sie das Ergebnis unter dem Skript.</p>
 <h3>Kanten</h3>
 <p><code>.fillet(3, "|Z")</code> rundet, <code>.chamfer(1, ">Z")</code> fast Kanten. Auswahl: <code>"|X"</code>/<code>"|Y"</code>/<code>"|Z"</code> = parallel zur Achse, <code>"&gt;Z"</code>/<code>"&lt;Z"</code> = Kanten der obersten/untersten Fläche (X, Y genauso), <code>at=(x, y, z)</code> = die Kante durch diesen Punkt (schreibt das Werkzeug „Kante“, Taste R). Ohne Auswahl: alle Kanten. Bohrungen: <code>hole(6, chamfer=0.5)</code>, <code>thread(M8, depth=12, chamfer=true)</code>.</p>
 <p class="verify">Prototyp: Normtabellen stammen aus Sekundärquellen und müssen vor einer Fertigung gegen die Normen geprüft werden.</p>

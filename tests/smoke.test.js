@@ -58,6 +58,7 @@ async function test(name, fn) {
     const expected = {
       lagerbock: [115044.147749], verbindung: [17363.827488, 13891.06199, 233.030777, 2445.115132, 653.431113], welle: [30282.614034],
       halter: [25719.643374], rohr: [43667.046161, 107137.687141, 107137.687141], feder: [1189.740273], neu: [24000],
+      gehaeuse: [22811.986452, 18243.088465],
     };
     for (const [name, volumes] of Object.entries(expected)) {
       const r = run(EXAMPLES[name]);
@@ -163,6 +164,65 @@ async function test(name, fn) {
   await test('a cut helix stays valid when faces are merged', () => {
     const p = run('part "a" = cylinder(d=8, h=20) - sweep(polygon((0, -0.5), (0.7, 0), (0, 0.5)), helix(8, 1.25, 12))').parts[0];
     assert.ok(p.props.valid && p.props.volume < Math.PI * 16 * 20 - 10);
+  });
+  // ── hollow bodies, transitions
+  await test('shell: volumes and open sides', () => {
+    near(volume('box(80, 50, 30).shell(2, open=">Z")'), 120000 - 76 * 46 * 28);
+    near(volume('box(80, 50, 30).shell(2)'), 120000 - 76 * 46 * 26);
+    near(volume('box(80, 50, 30).shell(2, open=[">Z", "<X"])'), 120000 - 78 * 46 * 28);
+    near(volume('(box(40, 30, 20) + box(20, 30, 40)).shell(2, open="<Z")'), 36000 - 36 * 26 * 18 - 16 * 26 * 20); // concave
+    const r = 2, R = 4, area = (x, y, q) => x * y - (4 - Math.PI) * q * q; // rounded outside gives rounded inside
+    near(volume('box(80, 50, 30).fillet(4, "|Z").shell(2, open=">Z")'), area(80, 50, R) * 30 - area(76, 46, r) * 28);
+  });
+  await test('shell: impossible walls are an error, not a wrong body', () => {
+    for (const s of ['box(40, 30, 20).shell(20)', 'box(40, 30, 20).fillet(4).shell(2, open=">Z")', 'box(10).shell(0)', 'box(10).shell(1, open="oben")']) { const r = kernel.run(s); assert.ok(r.errors.length, s); assert.strictEqual(r.parts.length, 0); }
+  });
+  await test('loft and tapered extrusion', () => {
+    near(volume('loft((rect(10, 10), 0), (rect(20, 20), 30))'), 30 / 3 * (100 + 200 + 400));
+    near(volume('loft((circle(20), 0), (circle(10), 30))'), Math.PI * 30 / 3 * (100 + 50 + 25));
+    near(volume('loft((circle(20), 0), (circle(30), 20), (circle(10), 40), ruled=true)'), Math.PI * 20 / 3 * (100 + 150 + 225 + 225 + 75 + 25));
+    const t = 10 * Math.tan(5 * Math.PI / 180);
+    near(volume('extrude(circle(20), 10, taper=5)'), Math.PI * 10 / 3 * (100 + 10 * (10 - t) + (10 - t) ** 2));
+    for (const s of ['loft((circle(20), 0))', 'loft((circle(20), 5), (circle(10), 5))', 'loft((ring(20, 10), 0), (circle(10), 5))', 'extrude(rect(40, 20), 30, taper=30)']) assert.ok(kernel.run(s).errors.length, s);
+  });
+
+  // ── measuring and checks
+  await test('distance, overlap, volume', () => {
+    const v = e => run(`part "a" = box(10)\npart "b" = box(10).at(15, 0, 0)\nlet r = ${e}`).env.vars.get('r');
+    near(v('distance("a", "b")'), 5); near(v('distance("a", (5, 5, 20))'), 10); near(v('distance((0, 0, 0), (3, 4, 0))'), 5);
+    near(v('overlap("a", box(10).at(5, 0, 0))'), 500); assert.strictEqual(v('overlap("a", "b")'), 0); near(v('volume("a")'), 1000);
+    assert.match(kernel.run('let r = distance("x", "y")').errors[0].msg, /gibt es/);
+  });
+  await test('check warns only when the condition fails', () => {
+    const src = d => `part "a" = box(10)\npart "b" = box(10).at(${d}, 0, 0)\ncheck "gap" = distance("a", "b") >= 2`;
+    let r = kernel.run(src(13)); assert.deepStrictEqual([r.checks[0].ok, r.warnings.length], [true, 0]);
+    r = kernel.run(src(11)); assert.strictEqual(r.checks[0].ok, false); assert.match(r.warnings[0].msg, /„gap“ nicht erfüllt: 1 statt >= 2/);
+    assert.ok(kernel.run('check "x" = 5').errors.length);
+  });
+
+  // ── sections
+  await test('section: cut faces have the exact area and lie on the plane', () => {
+    const r = run('part "a" = let g = box(80, 50, 30).shell(2, open=">Z")\nsection "A" = plane(y=25)\nsection "B" = plane(g.face("<X"), -10)\nsection "C" = plane(z=100)');
+    const area = c => { let a = 0; for (const { pos: p } of c.caps) for (let i = 0; i < p.length; i += 9) a += K.vec.len(K.vec.cross([p[i + 3] - p[i], p[i + 4] - p[i + 1], p[i + 5] - p[i + 2]], [p[i + 6] - p[i], p[i + 7] - p[i + 1], p[i + 8] - p[i + 2]])) / 2; return a; };
+    const [a, b, c] = r.sections.map(s => K.sectionPart(r.parts[0], s.value));
+    near(area(a), 80 * 30 - 76 * 28, 1e-5); near(area(b), 50 * 30 - 46 * 28, 1e-5); assert.strictEqual(c, null);
+    assert.ok(a.caps.every(q => q.segs.every(s => Math.abs(s[0][1] - 25) < 1e-5)));
+  });
+  await test('section, detail and check stay usable as names', () => {
+    near(volume('let section = 5\nlet check = 2\nbox(section, check, 1)'), 10);
+    assert.match(kernel.run('box(1)\nsection "A" = plane(x=0)\nsection "A" = plane(y=0)').errors[0].msg, /schon/);
+    assert.ok(kernel.run('section "A" = 5').errors.length);
+  });
+  await test('section and detail in the drawing', async () => {
+    const r = run(EXAMPLES.gehaeuse), dw = D.make(r, 0, {}), texts = dw.prims.filter(p => p.t === 'txt').map(p => p.s);
+    assert.deepStrictEqual(dw.warnings, []);
+    for (const t of ['A–A', 'B–B', 'X (4:1)', '2']) assert.ok(texts.includes(t), t);
+    const hatch = dw.prims.filter(p => p.layer === 'SCHRAFFUR');
+    assert.ok(hatch.length > 50 && hatch.every(p => p.t === 'l' && Math.abs((p.y2 - p.y1) - (p.x2 - p.x1)) < 1e-6));
+    for (const p of dw.prims) for (const k of ['x', 'x1', 'x2', 'cx']) if (k in p) assert.ok(p[k] >= 0 && p[k] <= dw.sheet.w);
+    // the asynchronous path (worker) gives the same drawing
+    const da = await D.makeAsync(r, 0, {}, async (shape, views) => views.map(v => K.hlr(shape, v.d, v.up, v.hidden)));
+    assert.strictEqual(D.toSVG(da), D.toSVG(dw));
   });
   await test('errors are reported, not thrown', () => {
     assert.ok(kernel.run('part "a" = bx(1, 2, 3)').errors.length > 0);
