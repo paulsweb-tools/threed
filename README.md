@@ -22,6 +22,9 @@ part "Screw" = screw(M8, 25).at(0, 0, -M8.cb.t).from(b1)
 - Standard features and parts: clearance holes (ISO 273), tapped holes (ISO 261), counterbores (DIN 974-1),
   socket head cap screws (ISO 4762), nuts (ISO 4032), washers (ISO 7089), ISO 286 tolerance classes,
   materials with density (mass, centre of gravity)
+- References to faces: `hole(M6).at(10, 0).from(plate.face(">Z"))` keeps its place when the plate changes; clicking a
+  face with a tool writes such a reference. Patterns from point lists or `for`
+- Checks after each evaluation: the operation that produced invalid geometry is named, as are cuts that remove nothing
 - Technical drawings: first-angle projection (ISO 5456-2) with hidden and centre lines, automatic dimensioning
   (ISO 129-1, simplified), line types (ISO 128-2), sheet sizes (ISO 5457), title block (ISO 7200)
 - Export: STEP AP214, 3MF and GLB (both with the script embedded), STL; drawings as PDF (true scale), SVG,

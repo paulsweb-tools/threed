@@ -306,7 +306,7 @@ if (VIEWER) document.documentElement.classList.add('viewer');
 
 // ───────────────────────────── examples ─────────────────────────────
 const EXAMPLES = {
-  lagerbock: `# p3s 0.1
+  lagerbock: `# p3s 0.2
 # Lagerbock – Beispiel für Pauls 3D
 # Tipp: Bohrung im 3D-Fenster anklicken und an den Pfeilen ziehen.
 meta titel = "Lagerbock"
@@ -321,18 +321,14 @@ param H = 70 in 40..150    # Höhe der Lagerachse
 param s = 16 in 8..30      # Wandstärke
 param d = tol(30, "H7")    # Lagerbohrung
 
-part "Lagerbock" = box(L, B, t, chamfer=1).material("S235JR")
+part "Lagerbock" = let platte = box(L, B, t, chamfer=1).material("S235JR")
   + box(50, s, H).at(L/2 - 25, B/2 - s/2, 0)
   + cylinder(d=50, h=s).rot(-90, 0, 0).at(L/2, B/2 - s/2, H)
   - hole(d).rot(90, 0, 0).at(L/2, B/2 - s/2, H)
-  - cbore(M8).at(12, 12, t)
-  - cbore(M8).at(L - 12, 12, t)
-  - cbore(M8).at(12, B - 12, t)
-  - cbore(M8).at(L - 12, B - 12, t)
-  - thread(M6, depth=10).at(12, B/2, t)
-  - thread(M6, depth=10).at(L - 12, B/2, t)
+  - cbore(M8).at((12, 12, t), (L - 12, 12, t), (12, B - 12, t), (L - 12, B - 12, t))   # vier Positionen
+  - thread(M6, depth=10).at((12 - L/2, 0), (L/2 - 12, 0)).from(platte.face(">Z"))      # ab Mitte der Oberseite
 `,
-  verbindung: `# p3s 0.1
+  verbindung: `# p3s 0.2
 # Schraubverbindung M8 – Baugruppe aus Normteilen
 meta titel = "Schraubverbindung M8"
 meta sachnummer = "PW-0100"
@@ -349,7 +345,7 @@ part "Scheibe" = washer(M8).from(bohrung)
 part "Schraube" = screw(M8, l=30).at(0, 0, M8.washer.h).from(bohrung).material("8.8")
 part "Mutter" = nut(M8).rot(0, 0, 30).at(0, 0, -t1 - t2 - M8.nut.m).from(bohrung).material("8.8")
 `,
-  welle: `# p3s 0.1
+  welle: `# p3s 0.2
 # Antriebswelle – Drehteil aus einem Profil (r, z)
 meta titel = "Antriebswelle"
 meta sachnummer = "PW-0002"
@@ -365,7 +361,7 @@ part "Welle" = revolve((0, 0), (d1/2 - 1, 0), (d1/2, 1), (d1/2, 30), (d2/2, 30),
   - thread(M6, depth=12).rot(0, -90, 0)
   - thread(M5, depth=10).rot(0, 90, 0).at(l, 0, 0)
 `,
-  halter: `# p3s 0.1
+  halter: `# p3s 0.2
 # Kabelhalter für den 3D-Druck – Parameter und Muster
 meta titel = "Kabelhalter"
 meta sachnummer = "PW-0300"
@@ -381,7 +377,7 @@ part "Kabelhalter" = box(laenge, 24, 16, chamfer=1).material("PETG")
   - cbore(M4).at(4, 12, 6)
   - cbore(M4).at(laenge - 4, 12, 6)
 `,
-  rohr: `# p3s 0.1
+  rohr: `# p3s 0.2
 # Rohrbogen mit Flanschen – Querschnitt entlang eines Pfades (sweep)
 meta titel = "Rohrbogen mit Flanschen"
 meta sachnummer = "PW-0400"
@@ -399,7 +395,7 @@ part "Rohrbogen" = sweep(ring(da, da - 2*s), weg).material("1.4301")
 part "Flansch A" = flansch.rot(0, -90, 0).material("1.4301")
 part "Flansch B" = flansch.at(120, 90, 70).material("1.4301")
 `,
-  feder: `# p3s 0.1
+  feder: `# p3s 0.2
 # Druckfeder – Kreisquerschnitt entlang einer Schraubenlinie
 meta titel = "Druckfeder"
 meta sachnummer = "PW-0410"
@@ -411,7 +407,7 @@ param n = 6 in 2..20        # Windungen
 
 part "Feder" = sweep(circle(d), helix(d=Dm, pitch=P, turns=n)).material("C45")
 `,
-  neu: `# p3s 0.1
+  neu: `# p3s 0.2
 meta titel = "Neues Teil"
 
 param L = 60   # Länge
@@ -423,7 +419,7 @@ part "Teil 1" = box(L, 40, 10)
 const kern = K.createKernel();
 const S = {
   src: '', res: null, good: null, selUid: null, sel: null, hover: null, tool: 'select', tab: 'model',
-  topt: { size: 'M6', fit: 'mittel', depth: '', mode: 'add', bw: 20, bh: 20, cd: 20, ch: 20 },
+  topt: { size: 'M6', fit: 'mittel', depth: '', mode: 'add', bind: true, bw: 20, bh: 20, cd: 20, ch: 20 },
   docId: null, snap: 1, ortho: false,
 };
 const listeners = {};
@@ -617,7 +613,7 @@ function callContext(src, pos) {
   return { ctx, call: f, name: f.fn, method: f.method, doc, named: m ? m[1] : null, point };
 }
 function fresh() { return S.res && S.res.src === ta.value ? S.res : null; }
-function valueAtCall(c) { const r = fresh(); return r && c && !c.method ? r.values.get(c.fnS) : null; }
+function valueAtCall(c) { const r = fresh(); return r && c ? r.values.get(c.method ? '.' + c.fnS : c.fnS) : null; }
 function wordAt(src, pos) {
   let s = pos, e = pos;
   while (s > 0 && /[\wÀ-ɏ]/.test(src[s - 1])) s--;
@@ -648,7 +644,7 @@ function updateAssist() {
   sigTimer = setTimeout(renderSig, 60);
 }
 function renderSig() {
-  S.assistPath = null;
+  S.assistPath = null; S.assistFace = null;
   if (document.activeElement !== ta || !acBox.classList.contains('hidden')) { sigBox.classList.add('hidden'); requestDraw(); return; }
   const pos = ta.selectionStart, src = ta.value;
   const cc = callContext(src, pos);
@@ -661,6 +657,7 @@ function renderSig() {
     if (pname && doc.p[pname]) html += `<div class="pd"><b>${pname === '...' ? 'Punkt ' + ((point || 0) + 1) : pname}</b>: ${escH(doc.p[pname])}</div>`;
     html += `<div class="dd">${escH(doc.d)}</div><div class="ex">Beispiel: <code>${escH(doc.ex)}</code></div>`;
     const v = valueAtCall(cc.call);
+    if (v instanceof K.Face) { S.assistFace = v; html += `<div class="dd">${escH(K.show(v))} · Achsen im 3D-Fenster gezeigt</div>`; }
     if (v instanceof K.Profile) html += profileSVG(v, name === 'polygon' ? point : -1) + `<div class="dd">${escH(K.show(v))}</div>`;
     if (v instanceof K.Path3) {
       S.assistPath = { path: v, active: name === 'path' ? point : -1 };
@@ -673,6 +670,7 @@ function renderSig() {
     const w = wordAt(src, pos);
     const v = w && !w.dot ? envValue(w.text) : undefined;
     if (v instanceof K.Path3) { S.assistPath = { path: v, active: -1 }; html = `<code>${escH(w.text)}</code> <div class="dd">${escH(K.show(v))} · im 3D-Fenster gezeigt</div>`; }
+    else if (v instanceof K.Face) { S.assistFace = v; html = `<code>${escH(w.text)}</code> <div class="dd">${escH(K.show(v))} · Achsen im 3D-Fenster gezeigt</div>`; }
     else if (v instanceof K.Profile) html = `<code>${escH(w.text)}</code>${profileSVG(v, -1)}<div class="dd">${escH(K.show(v))}</div>`;
   }
   requestDraw();
@@ -701,6 +699,7 @@ function completions(src, pos, force) {
     let list = null;
     if (/\.material\(\s*$/.test(before)) list = MATS().map(m => ({ label: m, insert: m, detail: K.NORM.MATERIALS[m].label }));
     else if (/\.from\(\s*$/.test(before)) { const r = fresh() || S.good; list = (r ? r.parts : []).map(p => ({ label: p.name, insert: p.name, detail: 'Teil' })); }
+    else if (/\.face\(\s*$/.test(before)) list = [['>Z', 'oben'], ['<Z', 'unten'], ['<Y', 'vorne'], ['>Y', 'hinten'], ['<X', 'links'], ['>X', 'rechts']].map(([m, d]) => ({ label: m, insert: m, detail: `äußerste Fläche ${d}` }));
     else if (/fit\s*=\s*$/.test(before)) list = ['fein', 'mittel', 'grob'].map(m => ({ label: m, insert: m, detail: 'ISO 273' }));
     else if (/tol\([^,]*,\s*$/.test(before)) list = ['H7', 'H8', 'G7', 'F8', 'JS7', 'h6', 'h7', 'g6', 'f7', 'js6', 'k6', 'n6', 'p6'].map(m => ({ label: m, insert: m, detail: 'ISO 286' }));
     else if (/meta\s+toleranz\s*=\s*$/.test(before)) list = ['f', 'm', 'c', 'v'].map(c => ({ label: 'ISO 2768-' + c, insert: 'ISO 2768-' + c, detail: 'Allgemeintoleranz' }));
@@ -769,14 +768,14 @@ ta.addEventListener('keydown', e => {
 }, true);
 ta.addEventListener('input', e => {
   const ch = e.data || '';
-  if (e.inputType === 'insertText' && /[\wÀ-ɏ."=(]/.test(ch)) { if (ch === '(' ) closeAC(); else openAC(false); }
+  if (e.inputType === 'insertText' && /[\wÀ-ɏ."=(<>]/.test(ch)) { if (ch === '(' ) closeAC(); else openAC(false); }
   else closeAC();
   updateAssist();
 });
 ta.addEventListener('keyup', e => { if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key) && !ac) updateAssist(); });
 ta.addEventListener('click', () => { closeAC(); updateAssist(); });
 ta.addEventListener('focus', updateAssist);
-ta.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== ta) { closeAC(); sigBox.classList.add('hidden'); S.assistPath = null; requestDraw(); } }, 150));
+ta.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== ta) { closeAC(); sigBox.classList.add('hidden'); S.assistPath = null; S.assistFace = null; requestDraw(); } }, 150));
 ta.addEventListener('scroll', () => { closeAC(); sigBox.classList.add('hidden'); tipBox.classList.add('hidden'); });
 // hover help
 let tipTimer = 0, tipPos = -1;
@@ -879,7 +878,6 @@ function renderOut() {
     e.fix ? el('button', { class: 'fix', onclick: ev => { ev.stopPropagation(); applyEdits([e.fix], { now: true }); } }, e.fix.label) : null));
   for (const w of r.warnings) o.append(el('div', { class: 'w', onclick: () => { ta.focus(); ta.setSelectionRange(w.s, w.e); scrollToPos(w.s); } }, `Zeile ${lineOf(S.src, w.s)}: ${w.msg}`));
   for (const n of r.notes) o.append(el('div', { class: 'n', onclick: () => { ta.focus(); ta.setSelectionRange(n.s, n.e); } }, `Zeile ${lineOf(S.src, n.s)}: ${n.text}`));
-  for (const p of r.parts) if (!p.props.valid) o.append(el('div', { class: 'w' }, `„${p.name}“: Geometrie ist nicht gültig (OpenCascade-Prüfung) – Export prüfen`));
   o.classList.toggle('hidden', !o.childElementCount);
 }
 function updateStatus() {
@@ -1229,16 +1227,19 @@ function drawOverlay() {
     if (a[2] < 1) {
       const axes = [[1, 0, 0, '#d64545', 'x'], [0, 1, 0, '#2f9e44', 'y'], [0, 0, 1, '#3d7bd9', 'z']];
       for (const [x, y, z, col, name] of axes) {
-        const ppmm = pxPerMM(A, [x, y, z]);
-        const b = proj(K.vec.add(A, K.vec.mulS([x, y, z], 70 / Math.max(ppmm, 1e-6))));
+        const b = proj(K.vec.add(A, K.vec.mulS([x, y, z], 70 / viewScale(A))));
         const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
-        if (L < 12) continue;
+        if (L < 12) continue; // points at the viewer: cannot be dragged
         const ux = dx / L, uy = dy / L;
         const g = svgEl('g', { class: 'gz', 'data-axis': name });
         g.append(svgEl('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: col, 'stroke-width': 3 }));
         g.append(svgEl('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: 'transparent', 'stroke-width': 16 }));
-        g.append(svgEl('path', { d: `M${b[0] + ux * 14} ${b[1] + uy * 14} L${b[0] - uy * 6} ${b[1] + ux * 6} L${b[0] + uy * 6} ${b[1] - ux * 6}Z`, fill: col }));
-        const lab = svgEl('text', { x: b[0] + ux * 22, y: b[1] + uy * 22 + 4, 'text-anchor': 'middle' }); lab.textContent = name.toUpperCase();
+        // head as a projected cone: shorter with a rounder base the more the axis points at the viewer
+        const f = Math.min(1, L / 70), hl = 14 * f, rb = 6 * Math.sqrt(1 - f * f);
+        g.append(svgEl('ellipse', { cx: b[0], cy: b[1], rx: rb, ry: 6, transform: `rotate(${Math.atan2(uy, ux) * 180 / Math.PI} ${b[0]} ${b[1]})`, fill: col }));
+        g.append(svgEl('path', { d: `M${b[0] + ux * hl} ${b[1] + uy * hl} L${b[0] - uy * 6} ${b[1] + ux * 6} L${b[0] + uy * 6} ${b[1] - ux * 6}Z`, fill: col }));
+        const ld = Math.max(hl, rb) + 9;
+        const lab = svgEl('text', { x: b[0] + ux * ld, y: b[1] + uy * ld + 4, 'text-anchor': 'middle' }); lab.textContent = name.toUpperCase();
         g.append(lab);
         ov.append(g);
         ovItems.push({ g, kind: 'axis', dir: [x, y, z], name });
@@ -1262,7 +1263,7 @@ function drawOverlay() {
     const m = proj(preview.edge.e.mid), t = svgEl('text', { x: m[0] + 12, y: m[1] - 10 }); t.textContent = preview.label; ov.append(t);
   } else if (preview && S.tab === 'model') {
     const p = proj(preview.p);
-    const r = preview.r ? Math.max(4, preview.r * pxPerMM(preview.p, perp(preview.n))) : 6;
+    const r = preview.r ? Math.max(4, preview.r * viewScale(preview.p)) : 6;
     ov.append(svgEl('circle', { cx: p[0], cy: p[1], r, fill: 'none', stroke: preview.neg ? '#e0661c' : cssVar('--accent'), 'stroke-width': 2, 'stroke-dasharray': '4 3' }));
     ov.append(svgEl('circle', { cx: p[0], cy: p[1], r: 2.5, fill: preview.neg ? '#e0661c' : cssVar('--accent') }));
     const t = svgEl('text', { x: p[0] + r + 8, y: p[1] - 6 }); t.textContent = preview.label; ov.append(t);
@@ -1280,9 +1281,22 @@ function drawOverlay() {
       });
     }
   }
+  if (S.assistFace && S.tab === 'model') { // coordinate system of the face under the caret
+    const f = S.assistFace.frame, o = S.assistFace.center, a = proj(o);
+    if (a[2] < 1) {
+      [['x', '#d64545'], ['y', '#2f9e44'], ['z', '#3d7bd9']].forEach(([name, col], i) => {
+        const d = [f[i], f[4 + i], f[8 + i]], b = proj(K.vec.add(o, K.vec.mulS(d, 48 / viewScale(o))));
+        ov.append(svgEl('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: col, 'stroke-width': 3, 'stroke-linecap': 'round' }));
+        const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1;
+        const t = svgEl('text', { x: b[0] + dx / L * 12, y: b[1] + dy / L * 12 + 4, 'text-anchor': 'middle' }); t.textContent = name; ov.append(t);
+      });
+      ov.append(svgEl('circle', { cx: a[0], cy: a[1], r: 4, fill: '#fff', stroke: '#333', 'stroke-width': 1.5 }));
+    }
+  }
   if (dragInfo) { const t = svgEl('text', { x: dragInfo.x + 16, y: dragInfo.y + 24 }); t.textContent = dragInfo.text; ov.append(t); }
 }
-function perp(n) { return Math.abs(n[2]) < 0.9 ? K.vec.norm(K.vec.cross(n, [0, 0, 1])) : [1, 0, 0]; }
+// pixels per mm at p, measured across the line of sight: independent of the direction of what is drawn there
+function viewScale(p) { return Math.max(pxPerMM(p, rightVec()), 1e-6); }
 function pxPerMM(p, dir) { const a = proj(p), b = proj(K.vec.add(p, dir)); return Math.hypot(b[0] - a[0], b[1] - a[1]); }
 function sizeHandles(l) {
   const out = [];
@@ -1371,6 +1385,8 @@ function renderToolOpts() {
   if (t === 'hole') { const f = el('select', { onchange: e => { T.fit = e.target.value; } }, el('option', null, 'fein'), el('option', null, 'mittel'), el('option', null, 'grob')); f.value = T.fit; o.append(el('label', { title: 'Durchgangsloch-Reihe nach ISO 273' }, 'Reihe', f)); }
   if (['hole', 'thread', 'cbore'].includes(t)) o.append(el('label', { title: 'leer = durchgehend' }, 'Tiefe', el('input', { type: 'number', value: T.depth, placeholder: 'durch', min: 0.5, step: 'any', onchange: e => { T.depth = e.target.value; } })));
   if (t === 'screw') o.append(num('sl', 'Länge'));
+  if (t !== 'select' && t !== 'edge') o.append(el('label', { title: 'Lage von der angeklickten Fläche aus angeben (.face): Das Element wandert mit, wenn sich der Körper ändert. Ohne Haken: feste Koordinaten.' },
+    el('input', { type: 'checkbox', id: 'optBind', checked: T.bind ? '' : null, onchange: e => { T.bind = e.target.checked; } }), 'an Fläche binden'));
   if (T.sl == null) T.sl = 20;
 }
 const snapV = v => { const s = S.snap; return Math.round(v / s) * s; };
@@ -1383,9 +1399,9 @@ function toolTarget(x, y) {
   const h = pick(x, y);
   if (h) {
     const n = axisSnap(h.normal);
-    if (!n) return { bad: 'Nur auf ebenen, achsparallelen Flächen (Prototyp)' };
+    if (!n) return S.topt.bind ? { p: h.point, n: h.normal, part: h.part, hit: h, sloped: true } : { bad: 'Schräge Fläche: dafür „an Fläche binden“ einschalten' };
     const p = h.point.map((v, i) => n[i] ? +v.toFixed(4) : snapV(v));
-    return { p, n, part: h.part };
+    return { p, n, part: h.part, hit: h };
   }
   const g = groundHit(x, y, 0);
   if (g) return { p: [snapV(g[0]), snapV(g[1]), 0], n: [0, 0, 1], ground: true };
@@ -1437,6 +1453,30 @@ function toolPreview(x, y) {
   preview = { p: tg.p, n: tg.n, r, label: label + `  ·  x ${fmtDE(tg.p[0])}  y ${fmtDE(tg.p[1])}  z ${fmtDE(tg.p[2])}`, neg: ['hole', 'thread', 'cbore'].includes(t) || T.mode === 'cut' };
 }
 function nextPartName(base) { const names = new Set(S.res.parts.map(p => p.name)); let i = 1; while (names.has(`${base} ${i}`)) i++; return `${base} ${i}`; }
+// end of a statement including a comment on the same line, so that the comment stays with its element
+function lineEndAfter(src, e) { const m = /^[ \t]*(#|\/\/)[^\n]*/.exec(src.slice(e)); return m ? e + m[0].length : e; }
+// Place an element relative to the clicked face: names the body if needed and writes .at(…).from(body.face(…)).
+// make(xy, format) returns the call without .from. Returns null if the face cannot be referenced.
+function boundPlacement(tg, make) {
+  const leaf = tg.hit && tg.hit.leaf, nb = leaf && K.nameBodyEdit(S.res, leaf);
+  if (!nb) return null;
+  const base = K.applyEdits(ta.value, nb.edits), r1 = kern.run(base), body = r1.env && r1.env.vars.get(nb.name);
+  if (!(body instanceof K.Solid)) return null;
+  const f3 = v => fmt(v, 3);
+  // the outermost face in a direction, otherwise (sloped, pocket floor) the face at the clicked point
+  const i = tg.n.findIndex(v => Math.abs(v) > 0.999), tries = i < 0 ? [] : [`"${tg.n[i] > 0 ? '>' : '<'}${'XYZ'[i]}"`];
+  tries.push(`at=(${tg.p.map(f3).join(', ')})`);
+  for (const sel of tries) {
+    // let the kernel resolve the reference, then check that it is the clicked face
+    const probe = base + `\nlet p3d_probe = ${nb.name}.face(${sel})`, rp = kern.run(probe), face = rp.env && rp.env.vars.get('p3d_probe');
+    if (!(face instanceof K.Face) || K.vec.dot(face.normal, tg.n) < 0.999) continue;
+    const q = K.M4.apply(K.M4.invert(face.frame), tg.p);
+    if (Math.abs(q[2]) > 0.02) continue;
+    const xy = tg.sloped ? [snapV(q[0]), snapV(q[1])] : [q[0], q[1]];
+    return { base, shift: nb.edits.reduce((s, e) => s + e.text.length, 0), at: nb.edits.length ? nb.edits[0].s : 0, call: make(xy, f3) + `.from(${nb.name}.face(${sel}))`, world: K.M4.apply(face.frame, [xy[0], xy[1], 0]) };
+  }
+  return null;
+}
 function toolClick(x, y) {
   const t = S.tool, T = S.topt;
   if (t === 'edge') {
@@ -1486,6 +1526,34 @@ function toolClick(x, y) {
     newPart = t === 'screw' ? nextPartName('Schraube') : nextPartName('Mutter');
   }
   if (!call) return;
+  if (T.bind && !tg.ground) {
+    const cut = op === '-' && !['hole', 'thread', 'cbore'].includes(t);
+    const pos = (dx, dy, dz) => (q, f3) => { const v = [q[0] + dx, q[1] + dy, dz].map(f3); return `.at(${(+v[2] === 0 ? v.slice(0, 2) : v).join(', ')})`; };
+    const head = call.slice(0, call.search(/\.(rot|at)\(/));
+    const shape = t === 'box' ? `box(${f(T.bw)}, ${f(T.bw)}, ${f(T.bh)})` : head;
+    const place = t === 'box' ? pos(-T.bw / 2, -T.bw / 2, cut ? -T.bh : 0) : pos(0, 0, t === 'cylinder' && cut ? -T.ch : 0);
+    const b = boundPlacement(tg, (q, f3) => shape + place(q, f3));
+    if (b) {
+      let out, start;
+      if (newPart) {
+        const pre = b.base.endsWith('\n') ? '' : '\n', lead = `${pre}part "${newPart}" = `;
+        out = b.base + lead + b.call + '.material("8.8")\n'; start = b.base.length + lead.length;
+      } else {
+        const stEnd = lineEndAfter(ta.value, tg.part.stmt.e), end = stEnd + (b.shift && b.at < stEnd ? b.shift : 0), lead = `\n  ${op} `;
+        out = b.base.slice(0, end) + lead + b.call + b.base.slice(end); start = end + lead.length;
+      }
+      // only keep it if the element really lands at the clicked place (e.g. not when the part moves the body afterwards)
+      const l = kern.run(out).leaves.find(k => k.nodeS === start);
+      const corner = l && K.M4.apply(l.M, t === 'box' ? [T.bw / 2, T.bw / 2, cut ? T.bh : 0] : [0, 0, t === 'cylinder' && cut ? T.ch : 0]);
+      if (l && K.vec.len(K.vec.sub(corner, b.world)) < 0.05) {
+        S.pendingSelectAt = start;
+        setSource(out, { now: true });
+        toast('Ins Skript eingefügt, an die Fläche gebunden');
+        return;
+      }
+    }
+    if (tg.sloped) return toast('Diese Fläche lässt sich nicht als Bezug verwenden');
+  }
   const src = ta.value;
   if (newPart || tg.ground || op === null) {
     const name = newPart || nextPartName('Teil');
@@ -1496,8 +1564,9 @@ function toolClick(x, y) {
   } else {
     const part = tg.part;
     const ins = `\n  ${op} ${call}`;
-    S.pendingSelectAt = part.stmt.e + ins.indexOf(call);
-    applyEdits([{ s: part.stmt.e, e: part.stmt.e, text: ins }], { now: true });
+    const end = lineEndAfter(ta.value, part.stmt.e);
+    S.pendingSelectAt = end + ins.indexOf(call);
+    applyEdits([{ s: end, e: end, text: ins }], { now: true });
   }
   toast('Ins Skript eingefügt');
 }
@@ -2147,7 +2216,8 @@ let r = L / 4
 fn lasche(b, d = 6.6) = box(b, 20, 5) - hole(d).at(b/2, 10, 5)
 part "Platte" = box(L, 40, 10).material("S235JR")
   - hole(M6).at(10, 10, 10)          # Zeilen mit + - &amp; setzen fort
-  - union(for i in 0..3: thread(M5, depth=8).at(20 + i*15, 30, 10))
+  - (for i in 0..3: thread(M5, depth=8).at(20 + i*15, 30, 10))
+  - hole(4).at((10, 30, 10), (70, 30, 10))   # mehrere Positionen
   - let b1 = hole(M8).at(60, 10, 10)    # unterwegs benennen …
 part "Scheibe" = washer(M8).from(b1)   # … und darauf beziehen</pre>
 <p><b>Körper:</b> <code>box(x,y,z, center, chamfer)</code> <code>cylinder(d,h)</code> <code>cone(d1,d2,h)</code> <code>sphere(d)</code> <code>tube(d,di,h)</code> <code>extrude(querschnitt, h)</code> <code>revolve((r, z), (r, z), …)</code><br>
@@ -2158,7 +2228,7 @@ part "Scheibe" = washer(M8).from(b1)   # … und darauf beziehen</pre>
 <b>Normteile:</b> <code>screw(M8, l=30)</code> ISO 4762 · <code>nut(M8)</code> ISO 4032 · <code>washer(M8)</code> ISO 7089 · Daten: <code>M8.tap</code>, <code>M8.nut.m</code> …<br>
 <b>Passungen:</b> <code>tol(30, "H7")</code> (ISO 286, bis 120 mm) – erscheint in Zeichnung und Eigenschaften.<br>
 <b>Verknüpfen:</b> <code>a + b</code> vereinigen, <code>a - b</code> abziehen, <code>a &amp; b</code> Schnitt; <code>union()</code>, <code>diff()</code>, <code>intersect()</code>, <code>linear(k, n, (dx, dy, dz))</code>, <code>polar(k, n)</code><br>
-<b>Lage:</b> <code>.at(x,y,z)</code> <code>.rot(x°,y°,z°, pivot=(x,y,z))</code> (Drehpunkt optional, auch ein Körper) <code>.mirror(x,y,z)</code> <code>.scale(s)</code> <code>.from(b1)</code> (Lage eines anderen Körpers übernehmen, z. B. Scheibe auf Bohrung) · <b>Eigenschaften:</b> <code>.material("S235JR")</code> <code>.color("#cc3333")</code><br>
+<b>Lage:</b> <code>.at(x,y,z)</code> <code>.rot(x°,y°,z°, pivot=(x,y,z))</code> (Drehpunkt optional, auch ein Körper) <code>.mirror(x,y,z)</code> <code>.scale(s)</code> <code>.from(b1)</code> (Lage eines anderen Körpers übernehmen, z. B. Scheibe auf Bohrung) <code>.from(k.face("&gt;Z"))</code> (auf eine Fläche setzen) · <b>Eigenschaften:</b> <code>.material("S235JR")</code> <code>.color("#cc3333")</code><br>
 <b>Koordinaten</b> als Tupel <code>(x, y, z)</code>, Listen mit <code>[ ]</code> (beides gleichwertig). <b>Einheiten:</b> mm (Standard), <code>2cm</code>, <code>1in</code>, Winkel in Grad. <b>Zahl direkt vor Namen</b> multipliziert: <code>2t</code> = <code>2*t</code>, <code>3(a+b)</code>, bindet stärker als <code>*</code> und <code>/</code> (<code>1/2t</code> = <code>1/(2*t)</code>); Einheiten gehen vor (<code>2m</code> = 2 Meter). Werkstoffe: ${Object.keys(K.NORM.MATERIALS).join(', ')}.</p>
 <h3>Hilfen im Skript</h3>
 <p>Beim Tippen schlägt der Editor Funktionen, Parameter, Gewindegrößen und Werkstoffe vor (Pfeiltasten, Enter/Tab; Strg+Leertaste öffnet die Liste). Steht der Cursor in einem Aufruf, zeigt eine Hilfe die Parameter, den gerade bearbeiteten fett und ein Beispiel; bei Querschnitten eine Vorschau, bei Pfaden die nummerierten Punkte im 3D-Fenster. Mit der Maus über einem Namen erscheint seine Bedeutung bzw. sein aktueller Wert. Fehler mit Tippfehler bieten „meintest du …?“ zum Anklicken.</p>
@@ -2168,6 +2238,10 @@ Ausgewähltes Element: Pfeile verschieben entlang X/Y/Z, weiße Griffe ändern M
 Tasten: V Auswahl · B Quader · C Zylinder · H Bohrung · G Gewinde · Entf löschen · F einpassen · 1/7/4/0 Vorne/Oben/Links/Iso · O Ortho · Strg+Z/Y · Strg+S.</p>
 <h3>Zeichnung</h3>
 <p>Ansichten in Projektionsmethode 1 (ISO 5456-2), Linien nach ISO 128-2, Bemaßung nach ISO 129-1 (automatisch, vereinfacht), Blatt ISO 5457, Schriftfeld ISO 7200 aus den <code>meta</code>-Zeilen. Export als PDF (maßstäblich), SVG, DXF.</p>
+<h3>Flächen als Bezug</h3>
+<pre>part "Platte" = let p = box(L, 40, 10)
+  - hole(M6).at((-20, 0), (20, 0)).from(p.face("&gt;Z"))   # bleibt mittig, auch wenn L sich ändert</pre>
+<p><code>.face("&gt;Z")</code> ist die äußerste ebene Fläche in Richtung +Z, <code>"&lt;Z"</code> die in Richtung −Z (X und Y genauso), <code>.face(at=(x, y, z))</code> die Fläche an diesem Punkt, auch schräg. Der Ursprung liegt in der Mitte der Fläche, z zeigt aus dem Material heraus. Von außen gesehen zeigt x nach rechts und y nach oben. Bohrungen und Nuten verschieben die Mitte nicht. Steht der Cursor in <code>.face(…)</code>, zeigt das 3D-Fenster die Achsen. Die Werkzeuge schreiben solche Bezüge selbst, wenn „an Fläche binden“ eingeschaltet ist.</p>
 <h3>Kanten</h3>
 <p><code>.fillet(3, "|Z")</code> rundet, <code>.chamfer(1, ">Z")</code> fast Kanten. Auswahl: <code>"|X"</code>/<code>"|Y"</code>/<code>"|Z"</code> = parallel zur Achse, <code>"&gt;Z"</code>/<code>"&lt;Z"</code> = Kanten der obersten/untersten Fläche (X, Y genauso), <code>at=(x, y, z)</code> = die Kante durch diesen Punkt (schreibt das Werkzeug „Kante“, Taste R). Ohne Auswahl: alle Kanten. Bohrungen: <code>hole(6, chamfer=0.5)</code>, <code>thread(M8, depth=12, chamfer=true)</code>.</p>
 <p class="verify">Prototyp: Normtabellen stammen aus Sekundärquellen und müssen vor einer Fertigung gegen die Normen geprüft werden.</p>

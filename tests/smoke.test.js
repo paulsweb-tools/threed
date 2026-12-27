@@ -54,6 +54,116 @@ async function test(name, fn) {
   await test('fillet reduces the volume', () => {
     near(volume('box(20, 20, 10).fillet(3, "|Z")'), 4000 - (4 - Math.PI) * 9 * 10);
   });
+  await test('examples keep their volumes', () => {
+    const expected = {
+      lagerbock: [115044.147749], verbindung: [17363.827488, 13891.06199, 233.030777, 2445.115132, 653.431113], welle: [30282.614034],
+      halter: [25719.643374], rohr: [43667.046161, 107137.687141, 107137.687141], feder: [1189.740273], neu: [24000],
+    };
+    for (const [name, volumes] of Object.entries(expected)) {
+      const r = run(EXAMPLES[name]);
+      assert.deepStrictEqual(r.warnings, []);
+      assert.strictEqual(r.parts.length, volumes.length);
+      r.parts.forEach((p, i) => { assert.ok(p.props.valid); near(p.props.volume, volumes[i], 1e-8); });
+    }
+  });
+
+  // ── face references
+  const face = (src, sel) => run(`let k = ${src}\nlet f = k.face(${sel})\nk`).env.vars.get('f');
+  const at = (f, p) => K.M4.apply(f.frame, p);
+  const same = (a, b, tol = 1e-7) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < tol, `(${a}) is not (${b})`));
+  await test('face: origin in the middle, z outwards, x right and y up seen from outside', () => {
+    const box = 'box(80, 50, 30)';
+    for (const [sel, origin, x, y, z] of [
+      ['">Z"', [40, 25, 30], [1, 0, 0], [0, 1, 0], [0, 0, 1]], ['"<Z"', [40, 25, 0], [1, 0, 0], [0, -1, 0], [0, 0, -1]],
+      ['"<Y"', [40, 0, 15], [1, 0, 0], [0, 0, 1], [0, -1, 0]], ['">Y"', [40, 50, 15], [-1, 0, 0], [0, 0, 1], [0, 1, 0]],
+      ['">X"', [80, 25, 15], [0, 1, 0], [0, 0, 1], [1, 0, 0]], ['"<X"', [0, 25, 15], [0, -1, 0], [0, 0, 1], [-1, 0, 0]],
+    ]) {
+      const f = face(box, sel);
+      same(f.center, origin); same(f.normal, z);
+      same(K.vec.sub(at(f, [1, 0, 0]), origin), x); same(K.vec.sub(at(f, [0, 1, 0]), origin), y);
+    }
+  });
+  await test('face: holes, slots, mirroring and moving keep the reference', () => {
+    same(face('box(80, 50, 30) - hole(9).at(10, 10, 30)', '">Z"').center, [40, 25, 30]);
+    same(face('box(80, 50, 30) - box(10, 60, 5).at(20, -5, 25)', '">Z"').center, [40, 25, 30]);
+    const m = face('box(80, 50, 30).mirror(1, 0, 0).at(5, 0, 0)', '">X"');
+    same(m.center, [5, 25, 15]); same(m.normal, [1, 0, 0]);
+    same(face('box(20, 20, 10) - box(10, 10, 5).at(5, 5, 5)', 'at=(10, 10, 5)').normal, [0, 0, 1]); // pocket floor
+  });
+  await test('face: sloped face through a point', () => {
+    const f = face('extrude(polygon((0, 0), (30, 0), (0, 30)), 10)', 'at=(15, 15, 5)'), h = Math.SQRT1_2;
+    same(f.center, [15, 15, 5]); same(f.normal, [h, h, 0]);
+    near(volume('let k = extrude(polygon((0, 0), (30, 0), (0, 30)), 10)\npart "a" = k - hole(4, depth=5, tip=false).from(k.face(at=(15, 15, 5)))'), 4500 - Math.PI * 4 * 5);
+  });
+  await test('face: a hole follows the body', () => {
+    const src = L => `param L = ${L}\npart "a" = let g = box(L, 50, 30)\n  - hole(6).at(10, 0).from(g.face(">Z"))`;
+    for (const L of [80, 100]) { const r = run(src(L)); near(r.parts[0].props.volume, L * 1500 - Math.PI * 9 * 30); same(K.M4.apply(r.leaves[1].M, [0, 0, 0]), [L / 2 + 10, 25, 30]); }
+  });
+  await test('face: errors name the problem', () => {
+    const msg = src => kernel.run(src).errors.map(e => e.msg).join();
+    assert.match(msg('let k = sphere(10)\nlet f = k.face(">Z")'), /Keine ebene Fläche/);
+    assert.match(msg('let k = cylinder(10, 10)\nlet f = k.face(at=(5, 0, 5))'), /gekrümmt/);
+    assert.match(msg('let k = box(10)\nlet f = k.face(at=(5, 0, 10))'), /treffen sich 2 Flächen/);
+    assert.match(msg('let k = box(10)\nlet f = k.face(at=(5, 5, 11))'), /liegt keine Fläche/);
+    assert.match(msg('let k = box(10)\nlet f = k.face("oben")'), /unbekannt/);
+  });
+
+  // ── lists of bodies and positions
+  await test('lists: subtract, add and place at several points', () => {
+    const v = 80 * 40 * 10 - 4 * Math.PI * 4 * 10;
+    near(volume('box(80, 40, 10) - (for i in 0..3: hole(4).at(10 + 20*i, 20, 10))'), v);
+    near(volume('box(80, 40, 10) - hole(4).at((10, 10, 10), (70, 10, 10), (10, 30, 10), (70, 30, 10))'), v);
+    near(volume('let p = [(10, 10, 10), (70, 10, 10), (10, 30, 10), (70, 30, 10)]\nbox(80, 40, 10) - hole(4).at(p)'), v);
+    near(volume('part "a" = let g = box(80, 40, 10)\n  - hole(4).at((-30, -10), (30, -10), (-30, 10), (30, 10)).from(g.face(">Z"))'), v);
+    near(volume('box(80, 40, 10) + cylinder(d=4, h=5).at((10, 10, 10), (70, 10, 10))'), 32000 + 2 * Math.PI * 4 * 5);
+    near(volume('box(10) - []'), 1000);
+  });
+  await test('lists: overlapping tools count once', () => {
+    near(volume('box(30, 10, 10) - box(10, 10, 10).at((0, 0), (5, 0))'), 1500);
+    near(volume('part "a" = (for i in 0..3: box(10).at(5*i, 0, 0))'), 2500);
+  });
+  await test('.at with a single point or named values is unchanged', () => {
+    for (const p of ['5, 6, 7', '(5, 6, 7)', 'x=5, y=6, z=7', '5, z=7, y=6']) same(run(`box(1).at(${p})`).parts[0].props.bbox.min, [5, 6, 7], 1e-6);
+    assert.ok(kernel.run('box(1).at(1, 2, 3, 4)').errors.length);
+    assert.ok(kernel.run('box(1).at((1, 2), 3)').errors.length);
+  });
+  await test('moving one of several positions changes only that point', () => {
+    const src = 'part "a" = box(80, 40, 10)\n  - hole(4).at((10, 10, 10), (70, 10, 10))';
+    const r = run(src), leaf = r.leaves.filter(l => l.kind === 'hole')[1];
+    assert.strictEqual(K.applyEdits(src, K.moveLeafEdit(r, leaf, [-5, 2, 0]).edits), src.replace('(70, 10, 10)', '(65, 12, 10)'));
+  });
+  await test('deleting one of several positions keeps the others', () => {
+    for (const [i, rest] of [[0, '(20, 10, 10), (30, 10, 10)'], [1, '(10, 10, 10), (30, 10, 10)'], [2, '(10, 10, 10), (20, 10, 10)']]) {
+      for (const [open, close] of [['', ''], ['[', ']']]) {
+        const src = p => `box(80, 40, 10) - hole(4).at(${open}${p}${close})`, r = run(src('(10, 10, 10), (20, 10, 10), (30, 10, 10)'));
+        assert.strictEqual(K.applyEdits(r.src, K.deleteLeafEdit(r, r.leaves.filter(l => l.kind === 'hole')[i]).edits), src(rest));
+      }
+    }
+  });
+  await test('naming a body for a reference', () => {
+    const src = 'part "a" = box(80, 40, 10).fillet(2, "|Z")\n  - hole(4).at(10, 10, 10)', r = run(src);
+    const e = K.nameBodyEdit(r, r.leaves[0]);
+    assert.strictEqual(K.applyEdits(src, e.edits), src.replace('= box', '= let basis = box'));
+    const r2 = run('let k = box(10)\npart "a" = k - hole(4).at(5, 5, 10)');
+    assert.deepStrictEqual(K.nameBodyEdit(r2, r2.leaves[0]), { name: 'k', edits: [] });
+  });
+
+  // ── result checks
+  await test('a tool that misses the body gives a warning', () => {
+    for (let i = 0; i < 2; i++) assert.match(kernel.run('box(10) - hole(2, depth=3).at(5, 5, 30)').warnings.map(w => w.msg).join(), /nichts entfernt/);
+    assert.deepStrictEqual(kernel.run('box(10) - hole(2, depth=3).at(5, 5, 10)').warnings, []);
+  });
+  await test('invalid geometry is traced to its operation', () => {
+    const op = 'sweep(circle(3), path((0, 0, 0), (10, 0, 0), (0, 1, 0)))'; // folds back into itself
+    const src = `part "a" = box(1).at(20, 0, 0) + ${op}`, r = kernel.run(src), w = r.warnings[0];
+    assert.strictEqual(r.parts[0].props.valid, false);
+    assert.match(w.msg, /nicht gültig/);
+    assert.strictEqual(src.slice(w.s, w.e), op);
+  });
+  await test('a cut helix stays valid when faces are merged', () => {
+    const p = run('part "a" = cylinder(d=8, h=20) - sweep(polygon((0, -0.5), (0.7, 0), (0, 0.5)), helix(8, 1.25, 12))').parts[0];
+    assert.ok(p.props.valid && p.props.volume < Math.PI * 16 * 20 - 10);
+  });
   await test('errors are reported, not thrown', () => {
     assert.ok(kernel.run('part "a" = bx(1, 2, 3)').errors.length > 0);
   });

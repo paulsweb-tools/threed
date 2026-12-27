@@ -1,4 +1,4 @@
-# P3S – Pauls 3D Script, format version 0.1 (draft)
+# P3S – Pauls 3D Script, format version 0.2 (draft)
 
 P3S is a small, declarative, text-based language for parametric solid models in millimetres.
 The text **is** the document: every interactive edit in the 3D editor is stored as a text change of the script.
@@ -10,7 +10,7 @@ Reference implementation: [`p3d/kernel.js`](p3d/kernel.js). License: MPL-2.0, li
 
 | Use | File | Content |
 | --- | --- | --- |
-| Native | `*.p3s` | UTF-8 text, first line `# p3s 0.1` (recommended) |
+| Native | `*.p3s` | UTF-8 text, first line `# p3s 0.2` (recommended) |
 | Package / exchange | `*.3mf` (ISO/IEC 25422) | standard 3MF mesh in mm **plus** the source as OPC part `/Metadata/source.p3s`, relationship type `https://paulsweb.tools/p3d/ns/p3s-source` |
 | Viewer / web | `*.glb` (glTF 2.0, ISO/IEC 12113) | meshes, Y-up in metres through the root node, source in `extras.pw3d.source` |
 | Exact exchange | `*.step` (AP214, ISO 10303-21) | exact surfaces, no source |
@@ -51,6 +51,8 @@ Precedence from low to high: `?:`, `||`, `&&`, comparison, range `a..b` (inclusi
 unary `- !`, implicit product, `^`, postfix (call, `.member`, `[index]`).
 
 - **Solids and profiles:** `a + b` or `a | b` union, `a - b` difference, `a & b` intersection.
+  Either operand may also be a (nested) list of solids: `body - (for i in 0..3: hole(5).at(10*i, 0))` removes all of
+  them, an empty list changes nothing, and with `&` a list counts as its union.
 - **Numbers and lists:** arithmetic, element-wise on lists. `for i in RANGE: EXPR` yields a list.
 - **Tuples:** `(x, y, z)` and `[x, y, z]` build the same list. `(a)` is grouping, `(a,)` has one element, `()` is empty.
 - **Implicit product:** a number without unit written directly before a name or `(` multiplies: `2t`, `3(a + b)`.
@@ -88,17 +90,35 @@ A profile always stays perpendicular to its path.
 | Method | Effect |
 | --- | --- |
 | `.at(x, y, z)` | translate; `(x, y)` on profiles |
+| `.at((x, y, z), (x, y, z), …)`, `.at(list)` | one copy per point, as a list of solids; a missing z is 0 |
 | `.rot(x, y, z, pivot)` | rotate about X, then Y, then Z; one angle on profiles |
 | `.mirror(nx, ny, nz, pivot)` | mirror at the plane with this normal |
 | `.scale(s, pivot)` | uniform scale |
-| `.from(ref)` | take over the placement of another solid or of an earlier part (`"Name"`) |
+| `.from(ref)` | take over the placement of another solid, of a face or of an earlier part (`"Name"`) |
+| `.face(selector)`, `.face(at=(x, y, z))` | planar face as a coordinate system, see below |
 | `.fillet(r, selector…, at)` | round edges |
 | `.chamfer(d, selector…, at)` | chamfer edges by 45° |
 | `.material(m)`, `.color(c)`, `.name(n)` | attributes |
 
-`pivot` is a point or a solid (its origin); the default is the origin of the frame in which the method is written.
+On a list of solids, transformations and attributes apply to each solid; `.fillet`, `.chamfer` and `.face` apply to
+the union.
+
+`pivot` is a point, a solid (its origin) or a face (its centre); the default is the origin of the frame in which the method is written.
 Every solid carries the product of the transformations applied to it; `a.from(b)` applies that of `b` to `a`, so an
 `.at` before `.from` works in the coordinates of `b`.
+
+**Faces:** `solid.face(">Z")` is the outermost planar face whose outward normal points towards +Z (`"<Z"`, X and Y
+likewise); coplanar faces count as one. `solid.face(at=(x, y, z))` is the planar face through a point and may be
+sloped. The coordinates are those of the frame in which the method is written. The face defines a coordinate system:
+
+- the origin is the centre of the face's bounding rectangle, so holes and slots in the face do not move it;
+- z is the outward normal;
+- on faces perpendicular to Z, x is the direction of +X; on all others y points up (+Z projected into the face) and
+  x points right, seen from outside.
+
+`hole(M6).at(10, 0).from(plate.face(">Z"))` therefore drills into the plate 10 mm beside the centre of its top face,
+whatever its size. `.center` and `.normal` are points. No matching face, a curved face, or a point on the border of
+several faces is an error.
 
 Edge selectors: `"|Z"` parallel to an axis, `">Z"` or `"<Z"` at the maximum or minimum along an axis (X and Y
 likewise), `at=(x, y, z)` the edge through a point. Without a selector all edges are meant. An `at` that matches no
@@ -115,12 +135,16 @@ Tools that change a model interactively must express the change as a minimal tex
 2. A numeric literal is replaced. A reference to a numeric `param` changes the parameter's literal.
    `expr ± literal` adjusts the literal. Any other expression gets `+ delta` appended.
 3. Deleting an element removes its term including the preceding operator.
-4. New elements are appended to the part as continuation lines (`\n  - hole(M6).at(…)`).
+4. Moving one copy of `.at(point, point, …)` edits that point. If the points are computed, `.at(dx, dy, dz)` is
+   inserted and moves all copies.
+5. New elements are appended to the part as continuation lines (`\n  - hole(M6).at(…)`).
+   To place one relative to a face, the body is named in place (`let basis = box(…)`) and the element gets
+   `.at(x, y).from(basis.face(">Z"))`.
 
 ## 8. Metadata keys (title block, ISO 7200)
 
 `titel`, `untertitel`, `sachnummer`, `ersteller`, `genehmigt`, `firma`, `dokumentart`, `status`, `datum`,
-`aenderung`, `sprache`, `blatt`, `werkstoff`, `toleranz` (e.g. `ISO 2768-m`). The keys are German in version 0.1.
+`aenderung`, `sprache`, `blatt`, `werkstoff`, `toleranz` (e.g. `ISO 2768-m`). The keys are German in version 0.2.
 
 ## 9. Determinism and safety
 
@@ -130,3 +154,6 @@ Evaluation is deterministic, has no I/O and no host-language `eval`. Implementat
 ## 10. Versioning
 
 The first-line comment `# p3s MAJOR.MINOR` declares the language version. Minor versions only add features.
+
+- **0.2:** `.face`, `.at` with several points, lists of solids as operands of `+ - &`
+- **0.1:** first version
