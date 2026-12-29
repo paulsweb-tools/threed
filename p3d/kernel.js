@@ -8,8 +8,8 @@
 'use strict';
 
 const K = {};
-K.VERSION = '0.8.0';
-K.LANG_VERSION = '0.4';
+K.VERSION = '0.9.0';
+K.LANG_VERSION = '0.5';
 
 // ───────────────────────────── vector & matrix ─────────────────────────────
 const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -1947,7 +1947,8 @@ function createKernel() {
         // put the own place of s onto the target; two faces look at each other, a frame keeps its direction
         const a = bindArgs(['own', 'to', 'turn', 'slide', 'flip'], node.args, env, node);
         if (a.own == null || a.to == null) throw RunErr('.join braucht die eigene Stelle und das Ziel, z. B. a.join(a.auge, "Halter".face(">Z"))', node);
-        if (typeof a.own === 'string') { if (!s.names || !s.names.vars.has(a.own)) throw RunErr(`Der Körper hat keine Stelle „${a.own}“`, a.$nodes.own.v); a.own = namedValue(s, a.own); }
+        if (/^\s*[<>][xyz]\s*$/i.test(a.own)) a.own = solidFace(s, a.own, null, a.$nodes.own.v);
+        else if (typeof a.own === 'string') { if (!s.names || !s.names.vars.has(a.own)) throw RunErr(`Der Körper hat keine Stelle „${a.own}“`, a.$nodes.own.v); a.own = namedValue(s, a.own); }
         const own = placeOf(a.own, a.$nodes.own.v, '.join'), to = placeOf(a.to, a.$nodes.to.v, '.join');
         const turn = a.turn == null ? 0 : num(a.turn, a.$nodes.turn.v), slide = a.slide == null ? 0 : num(a.slide, a.$nodes.slide.v);
         const meet = (own instanceof Face && !own.free && to instanceof Face && !to.free) !== !!a.flip;
@@ -2524,6 +2525,7 @@ function createKernel() {
       part.material = part.attrs.material || null;
       part.density = mat ? mat.rho : null;
       part.leaves = [];
+      part.frames = s.names ? [...s.names.vars].filter(([, v]) => v instanceof Face).map(([name]) => ({ name, frame: namedValue(s, name).frame })) : [];
       for (const l of s.leaves) {
         let id = leafIndex.get(l);
         if (id == null) {
@@ -2743,13 +2745,16 @@ K.sectionPart = function (part, plane) {
   return r;
 };
 // hidden-line projection (exact): visible and hidden edges as 2D polylines in the view basis (r, u)
+// shape: one body, or a list of bodies that hide each other
 K.hlr = function (shape, d, up, hidden) {
   const z = zone();
   try {
     const r = norm(cross(d, up));
-    try { oc.BRepLib.EncodeRegularity(shape, 1e-6); } catch (e) { /* tangent edges then count as sharp */ }
     const algo = z(new oc.HLRBRep_Algo());
-    algo.Add(shape, 0);
+    for (const s of [shape].flat()) {
+      try { oc.BRepLib.EncodeRegularity(s, 1e-6); } catch (e) { /* tangent edges then count as sharp */ }
+      algo.Add(s, 0);
+    }
     const proj = z(new oc.HLRAlgo_Projector(G.ax2(z, [0, 0, 0], mulS(d, -1), r)));
     algo.Projector(proj); algo.Update(); algo.Hide();
     const ex = z(new oc.HLRBRep_HLRToShape(algo));
@@ -3148,6 +3153,8 @@ K.DOCS = {
   loft: { cat: 'Körper', d: 'Übergangskörper durch zwei oder mehr Querschnitte in verschiedenen Höhen. Jeder Querschnitt ist ein Paar (Querschnitt, Höhe).', sig: ['...'], p: { '...': '(Querschnitt, Höhe)', ruled: 'true: gerade Verbindung statt weichem Verlauf (ab drei Querschnitten)' }, ex: 'loft((rect(40, 30, r=5), 0), (circle(20), 30))' },
   distance: { cat: 'Messen', d: 'Kleinster Abstand zwischen zwei Körpern, Teilen oder Punkten in mm. 0 = Berührung oder Überschneidung.', sig: ['a', 'b'], p: { a: 'Körper, "Teilname" oder Punkt (x, y, z)', b: 'Körper, "Teilname" oder Punkt (x, y, z)' }, ex: 'distance("Deckel", "Gehäuse")' },
   overlap: { cat: 'Messen', d: 'Gemeinsames Volumen zweier Körper oder Teile in mm³. 0 = keine Überschneidung.', sig: ['a', 'b'], p: { a: 'Körper oder "Teilname"', b: 'Körper oder "Teilname"' }, ex: 'overlap("Schraube", "Gehäuse")' },
+  clash: { cat: 'Messen', d: 'Gemeinsames Volumen der Teile vor dieser Zeile in mm³, 0 = keine Kollision. Schrauben in ihren Gewindebohrungen zählen nicht. Ohne Angabe alle Teile.', sig: ['...'], p: { '...': 'Körper oder "Teilnamen", ohne Angabe alle Teile' }, ex: 'check "Kollision" = clash() == 0' },
+  frame: { cat: 'Lage', d: 'Anschlussstelle: Punkt mit Richtung für .join und .from. In einer Funktion benannt, ist sie von außen erreichbar (a.kopf) und wandert mit dem Teil mit.', sig: ['p', 'rot'], p: { p: 'Punkt (x, y, z)', rot: 'Drehung (x, y, z) in Grad; die Achse der Verbindung ist Z' }, ex: 'let kopf = frame((80, 0, 6))' },
   volume: { cat: 'Messen', d: 'Volumen eines Körpers oder Teils in mm³.', sig: ['body'], p: { body: 'Körper oder "Teilname"' }, ex: 'volume("Gehäuse")' },
   plane: { cat: 'Ansicht', d: 'Ebene für section. plane(y=25) schneidet bei y = 25 mit Blick von vorne, x= mit Blick von links, z= mit Blick von oben. Mit einer Fläche: offset mm nach außen, negativ in das Teil hinein.', sig: ['face', 'offset', 'x', 'y', 'z', 'flip'], p: { face: 'Fläche, z. B. k.face(">Z")', offset: 'Abstand von der Fläche (mm), negativ = in das Teil hinein', x: 'Schnitt bei diesem x', y: 'Schnitt bei diesem y', z: 'Schnitt bei diesem z', flip: 'true: von der anderen Seite schauen' }, ex: 'section "A" = plane(y=25)' },
   area: { cat: 'Ansicht', d: 'Kreisförmiger Bereich für detail, in der Zeichnung vergrößert.', sig: ['p', 'd', 'scale', 'view'], p: { p: 'Mitte (x, y, z)', d: 'Durchmesser des Bereichs (mm)', scale: 'Maßstab, 5 = 5:1', view: '"front", "top", "left" oder Name eines Schnitts, sonst automatisch' }, ex: 'detail "X" = area((78, 25, 28), d=12, scale=5)' },
@@ -3207,6 +3214,8 @@ K.METHOD_DOCS = {
   mirror: { d: 'Spiegeln an der Ebene mit dieser Normalen, durch den Ursprung oder durch pivot.', sig: ['x', 'y', 'z', 'pivot'], p: { pivot: 'Punkt auf der Spiegelebene (x, y, z) oder Körper' }, ex: '.mirror(1, 0, 0, pivot=(50, 0, 0))' },
   scale: { d: 'Gleichmäßig skalieren; mit pivot um diesen Punkt.', sig: ['x', 'y', 'z', 'pivot'], p: { pivot: 'fester Punkt (x, y, z) oder Körper, Standard: Ursprung' }, ex: '.scale(2)' },
   from: { d: 'Relativ zu einem anderen Körper platzieren: übernimmt dessen Lage (alle .at/.rot/.mirror, die auf ihn angewendet wurden). Davor stehende .at/.rot wirken im Koordinatensystem des anderen Körpers. Statt eines Körpers geht auch eine Fläche oder der Name eines vorher definierten Teils.', sig: ['ref'], p: { ref: 'Körper (z. B. mit let benannt), Fläche (platte.face(">Z")) oder "Teilname"' }, ex: 'washer(M8).from(b1)' },
+  join: { d: 'Verbinden: setzt die eigene Stelle auf das Ziel. Zwei Flächen liegen aneinander, Anschlussstellen (frame) übereinander. Mit einem param für turn oder slide wird die Verbindung beweglich.', sig: ['own', 'to', 'turn', 'slide', 'flip'], p: { own: 'eigene Stelle: a.kopf, Fläche oder ">Z"', to: 'Ziel: "Teil".face(">Z"), "Teil".kopf oder Körper', turn: 'Drehung um die Achse in Grad', slide: 'Verschiebung entlang der Achse (mm)', flip: 'true: umgedreht' }, ex: '.join("<Z", "Halter".face(">Z"), turn=w)' },
+  bom: { d: 'Angaben für die Stückliste.', sig: ['nr', 'note'], p: { nr: 'Sachnummer', note: 'Bemerkung' }, ex: '.bom(nr="PW-0410")' },
   fillet: { d: 'Kanten runden. Ohne Auswahl alle Kanten; Auswahl: "|Z" = parallel zu Z, ">Z" = Kanten der obersten Fläche, "<Z" = der untersten (X, Y genauso); at=(x, y, z) = die Kante durch diesen Punkt. Exakte Rundungsflächen.', sig: ['r', '...'], p: { r: 'Radius (mm)', '...': 'Kantenauswahl, z. B. "|Z" oder ">Z"', at: 'Punkt auf der Kante (x, y, z)' }, ex: '.fillet(3, "|Z")' },
   chamfer: { d: 'Kanten fasen (45°). Auswahl wie bei .fillet.', sig: ['d', '...'], p: { d: 'Fasenlänge (mm)', '...': 'Kantenauswahl', at: 'Punkt auf der Kante (x, y, z)' }, ex: '.chamfer(1, ">Z")' },
   material: { d: 'Werkstoff (für Masse, Farbe, Schriftfeld).', sig: ['m'], p: { m: 'Werkstoff' }, ex: '.material("S235JR")' },
@@ -3222,10 +3231,63 @@ K.KEYWORD_DOCS = {
   section: 'section "A" = plane(y=25) – Schnitt: in der Zeichnung mit Schraffur, im 3D-Fenster einschaltbar',
   detail: 'detail "X" = area((x, y, z), d=12, scale=5) – vergrößerte Einzelheit in der Zeichnung',
   check: 'check "Name" = BEDINGUNG – warnt, wenn die Bedingung nicht (mehr) stimmt, z. B. distance(a, b) >= 2',
-  fn: 'fn NAME(a, b = 2) = AUSDRUCK – eigene Funktion',
+  fn: 'fn NAME(a, b = 2) = AUSDRUCK – eigene Funktion; mit { … } über mehrere Zeilen, die letzte Zeile ist das Ergebnis, Namen darin sind am Körper erreichbar',
+  use: 'use "Dokument" as NAME – anderes Dokument aus diesem Browser: NAME(L=60) ergibt sein Teil mit anderen Parametern, part="…" wählt eines von mehreren',
+  document: 'document "Name" { … } – eingebettetes Dokument für use, entsteht beim Teilen und Speichern',
   for: 'for i in 0..3: AUSDRUCK – Liste aus Wiederholungen; Körper-Listen gehen direkt mit + und -: „- (for i in 0..3: hole(5).at(10*i, 0))“',
 };
 
+// parts list: equal shapes with the same material and number share a line, standard parts come last
+K.bom = function (res) {
+  const rows = new Map();
+  res.parts.forEach((p, i) => {
+    const norm = p.leaves.length && p.leaves.every(l => l.norm && l.norm.designation === p.leaves[0].norm.designation) ? p.leaves[0].norm : null;
+    const info = p.attrs.bom || {}, key = JSON.stringify([norm ? norm.designation : p.sid, p.material, info.nr || '', info.note || '']);
+    if (!rows.has(key)) rows.set(key, { name: norm ? norm.designation.split(/\s+(?=ISO)/)[0] : p.name, nr: info.nr || (norm ? norm.designation.split(/\s+(?=ISO)/)[1] : ''), note: info.note || '', material: p.material || '', norm: !!norm, qty: 0, mass: null, parts: [] });
+    const row = rows.get(key);
+    row.qty += p.count || 1; row.parts.push(i);
+    if (p.props.mass != null) row.mass = (row.mass || 0) + p.props.mass;
+  });
+  // "Arm unten" and "Arm oben" of the same shape are listed as "Arm"
+  for (const row of rows.values()) if (!row.norm && row.parts.length > 1) {
+    const w = row.parts.map(i => res.parts[i].name.split(/\s+/)); let n = 0;
+    while (n < w[0].length && w.every(x => x[n] === w[0][n])) n++;
+    if (n) row.name = w[0].slice(0, n).join(' ');
+  }
+  return [...rows.values()].sort((a, b) => a.norm - b.norm).map((x, i) => Object.assign({ pos: i + 1 }, x));
+};
+// documents that a script uses and does not contain itself; find(name) → source or null
+const USE = /^[ \t]*use[ \t]+("[^"\n]*"|'[^'\n]*')/gm, DOCUMENT = /^[ \t]*document[ \t]+("[^"\n]*"|'[^'\n]*')[ \t]*\{/gm;
+K.usedDocs = function (src, find) {
+  const out = {}, scan = (text, has) => {
+    const own = new Set([...has, ...[...text.matchAll(DOCUMENT)].map(m => m[1].slice(1, -1))]);
+    for (const m of text.matchAll(USE)) { const n = m[1].slice(1, -1); if (own.has(n) || n in out) continue; const t = find(n); if (t == null) continue; out[n] = t; scan(t, []); }
+  };
+  if (/\buse\b/.test(src)) scan(src, []);
+  return out;
+};
+// script with all used documents inside, for sharing
+K.embedDocs = function (src, docs) {
+  let out = src;
+  for (const [n, t] of Object.entries(docs)) out += `${out.endsWith('\n') ? '' : '\n'}\ndocument ${JSON.stringify(n)} {\n${t.replace(/\s+$/, '')}\n}\n`;
+  const count = a => a.body.filter(st => st.k === 'document').length;
+  if (out !== src && count(parse(out)) !== count(parse(src)) + Object.keys(docs).length) throw new Error('Ein verwendetes Dokument hat Klammerfehler und lässt sich nicht einbetten');
+  return out;
+};
+// turn or slide of a .join in the chain of an element
+K.joinEdit = function (res, entry, name, value) {
+  const n = entry.argNodes[name];
+  if (n) return numericEdit(res, n.v, value - entry.args[name], entry.args[name]);
+  return { edits: [{ s: entry.node.rp, e: entry.node.rp, text: `, ${name}=${K.formatNum(value, 3)}` }] };
+};
+// connect two faces: part gets .join(own face, target face). own/target: ">Z" or point on the face
+K.joinFacesEdit = function (res, part, own, target, to) {
+  const v = part.stmt.v, src = nodeText(res.src, v), pt = p => `(${p.map(x => K.formatNum(x, 3)).join(', ')})`, simple = ['call', 'id', 'paren'].includes(v.k);
+  const face = x => typeof x === 'string' ? `face("${x}")` : `face(at=${pt(x)})`, goal = `${JSON.stringify(target.name)}.${face(to)}`;
+  if (typeof own === 'string') return { edits: [{ s: v.s, e: v.s, text: simple ? '' : '(' }, { s: v.e, e: v.e, text: `${simple ? '' : ')'}.join("${own}", ${goal})` }].filter(e => e.text) };
+  const vars = res.env.vars; let i = 1; while (vars.has('teil' + i)) i++;
+  return { edits: [{ s: v.s, e: v.e, text: `(let teil${i} = (${src})).join(teil${i}.${face(own)}, ${goal})` }] };
+};
 K.createKernel = createKernel;
 K.show = show;
 // ── values as plain data, to send them to another thread. Bodies are reduced to their key

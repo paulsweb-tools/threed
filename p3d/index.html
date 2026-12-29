@@ -118,6 +118,8 @@ main { flex: 1; display: flex; min-height: 0; }
 #cutPad button { padding: 4px 8px; font-size: 11px; }
 #cutPad button.on { background: var(--accent); color: #fff; }
 #hint { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; font-size: 12px; color: var(--muted); pointer-events: none; width: max-content; max-width: 80%; text-align: center; }
+table.bom { border-collapse: collapse; width: 100%; font-size: 12px; } table.bom th { text-align: left; color: var(--muted); font-weight: 500; } table.bom td, table.bom th { padding: 3px 4px; border-bottom: 1px solid var(--line); } table.bom tr[title] { cursor: pointer; } table.bom tr[title]:hover { background: var(--panel2); }
+.sweep { grid-column: 1 / -1; width: 100%; display: flex; gap: 6px; align-items: center; font-size: 12px; margin-top: 4px; flex-wrap: wrap; } .sweep button { font-size: 12px; padding: 2px 8px; } .sweep .swtext { flex: 1; min-width: 120px; } .sweep .bad { color: var(--err); }
 #toast { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 6px 14px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 30; max-width: 80%; }
 #toast.show { opacity: 0.95; }
 #viewWrap.stale #gl { opacity: 0.45; filter: grayscale(1); }
@@ -240,6 +242,7 @@ html.viewer #edPane, html.viewer #insp, html.viewer #tools, html.viewer .split, 
       <button data-act="ex:halter">Kabelhalter (3D-Druck, Muster)</button>
       <button data-act="ex:rohr">Rohrbogen mit Flanschen (Querschnitt entlang Pfad)</button>
       <button data-act="ex:feder">Druckfeder (Schraubenlinie)</button>
+      <button data-act="ex:schwenkarm">Schwenkarm (Baugruppe mit Bewegung)</button>
       <button data-act="ex:hebel">Hebel (Skizze mit Maßen)</button>
       <button data-act="ex:gehaeuse">Gehäuse mit Deckel (Wandstärke, Schnitte)</button>
     </div>
@@ -257,6 +260,7 @@ html.viewer #edPane, html.viewer #insp, html.viewer #tools, html.viewer .split, 
       <button data-act="xsvg">SVG</button>
       <button data-act="xdxf">DXF R2000 (exakte Bögen, Ellipsen, Splines)</button>
       <button data-act="xdxf12">DXF R12 (für ältere Programme)</button>
+      <button data-act="xbom">Stückliste (CSV)</button>
     </div>
   </div>
   <button id="bShare" class="editonly" title="Link mit dem Skript erzeugen">Teilen</button>
@@ -351,7 +355,49 @@ if (VIEWER) document.documentElement.classList.add('viewer');
 
 // ───────────────────────────── examples ─────────────────────────────
 const EXAMPLES = {
-  hebel: `# p3s 0.4
+  schwenkarm: `# p3s 0.5
+# Schwenkarm – Beispiel für eine bewegliche Baugruppe
+# Tipp: rechts am Schieberegler „Bereich prüfen“ klicken.
+meta titel = "Schwenkarm"
+meta sachnummer = "PW-0400"
+meta ersteller = "P. Muster"
+
+use "Lagerfuß" as fuss         # Dokument am Ende dieses Skripts
+
+param w1 = 30 in -90..180      # Winkel unten
+param w2 = 60 in -180..180     # Winkel oben
+param L = 80 in 60..150        # Armlänge
+
+fn arm(L, t=8) {
+  let lager = frame((0, 0, 0))   # Anschlussstellen
+  let oben = frame((0, 0, t))
+  let kopf = frame((L, 0, t))
+  cylinder(24, t) + box(L, 16, t).at(0, -8, 0) + cylinder(24, t).at(L, 0, 0)
+    - hole(M8).at((0, 0, t), (L, 0, t))
+}
+
+part "Fuß" = fuss(H=30)
+part "Arm unten" = arm(L).material("S235JR").bom(nr="PW-0402").join("lager", "Fuß".oben, turn=w1).color("blau")
+part "Arm oben" = arm(L).material("S235JR").bom(nr="PW-0402").join("lager", "Arm unten".kopf, turn=w2).color("orange")
+
+part "Scheibe unten" = washer(M8).material("8.8").from("Arm unten".oben)
+part "Schraube unten" = screw(M8, 25).material("8.8").at(0, 0, M8.washer.h).from("Arm unten".oben)
+part "Scheibe oben" = washer(M8).material("8.8").from("Arm oben".oben)
+part "Schraube oben" = screw(M8, 25).material("8.8").at(0, 0, M8.washer.h).from("Arm oben".oben)
+part "Mutter" = nut(M8).material("8.8").at(0, 0, -8 - M8.nut.m).from("Arm unten".kopf)
+
+check "Kollision" = clash() == 0
+
+document "Lagerfuß" {
+meta titel = "Lagerfuß"
+param H = 40 in 20..100        # Höhe
+let oben = frame((0, 0, H))
+part "Fuß" = (cylinder(50, 6) + cylinder(24, H)
+  + box(10, 45, 6).at(-5, -60, 0) + cylinder(10, H + 6).at(0, -55, 0)   # Anschlag
+  - thread(M8, 20).at(0, 0, H)).material("S235JR").bom(nr="PW-0401")
+}
+`,
+  hebel: `# p3s 0.5
 # Hebel – Beispiel für eine Skizze mit Abhängigkeiten und Maßen
 # Tipp: Im Reiter Skizze ein Maß anklicken und ändern.
 meta titel = "Hebel"
@@ -389,7 +435,7 @@ part "Hebel" = extrude(kontur, t).material("S235JR")
   + tube(d=28, di=16, h=6).at(0, 0, t)
   - thread(M8).at(L, 0, t)
 `,
-  lagerbock: `# p3s 0.4
+  lagerbock: `# p3s 0.5
 # Lagerbock – Beispiel für Pauls 3D
 # Tipp: Bohrung im 3D-Fenster anklicken und an den Pfeilen ziehen.
 meta titel = "Lagerbock"
@@ -411,7 +457,7 @@ part "Lagerbock" = let platte = box(L, B, t, chamfer=1).material("S235JR")
   - cbore(M8).at((12, 12, t), (L - 12, 12, t), (12, B - 12, t), (L - 12, B - 12, t))   # vier Positionen
   - thread(M6, depth=10).at((12 - L/2, 0), (L/2 - 12, 0)).from(platte.face(">Z"))      # ab Mitte der Oberseite
 `,
-  verbindung: `# p3s 0.4
+  verbindung: `# p3s 0.5
 # Schraubverbindung M8 – Baugruppe aus Normteilen
 meta titel = "Schraubverbindung M8"
 meta sachnummer = "PW-0100"
@@ -428,7 +474,7 @@ part "Scheibe" = washer(M8).from(bohrung)
 part "Schraube" = screw(M8, l=30).at(0, 0, M8.washer.h).from(bohrung).material("8.8")
 part "Mutter" = nut(M8).rot(0, 0, 30).at(0, 0, -t1 - t2 - M8.nut.m).from(bohrung).material("8.8")
 `,
-  welle: `# p3s 0.4
+  welle: `# p3s 0.5
 # Antriebswelle – Drehteil aus einem Profil (r, z)
 meta titel = "Antriebswelle"
 meta sachnummer = "PW-0002"
@@ -444,7 +490,7 @@ part "Welle" = revolve((0, 0), (d1/2 - 1, 0), (d1/2, 1), (d1/2, 30), (d2/2, 30),
   - thread(M6, depth=12).rot(0, -90, 0)
   - thread(M5, depth=10).rot(0, 90, 0).at(l, 0, 0)
 `,
-  halter: `# p3s 0.4
+  halter: `# p3s 0.5
 # Kabelhalter für den 3D-Druck – Parameter und Muster
 meta titel = "Kabelhalter"
 meta sachnummer = "PW-0300"
@@ -460,7 +506,7 @@ part "Kabelhalter" = box(laenge, 24, 16, chamfer=1).material("PETG")
   - cbore(M4).at(4, 12, 6)
   - cbore(M4).at(laenge - 4, 12, 6)
 `,
-  rohr: `# p3s 0.4
+  rohr: `# p3s 0.5
 # Rohrbogen mit Flanschen – Querschnitt entlang eines Pfades (sweep)
 meta titel = "Rohrbogen mit Flanschen"
 meta sachnummer = "PW-0400"
@@ -478,7 +524,7 @@ part "Rohrbogen" = sweep(ring(da, da - 2*s), weg).material("1.4301")
 part "Flansch A" = flansch.rot(0, -90, 0).material("1.4301")
 part "Flansch B" = flansch.at(120, 90, 70).material("1.4301")
 `,
-  feder: `# p3s 0.4
+  feder: `# p3s 0.5
 # Druckfeder – Kreisquerschnitt entlang einer Schraubenlinie
 meta titel = "Druckfeder"
 meta sachnummer = "PW-0410"
@@ -490,7 +536,7 @@ param n = 6 in 2..20        # Windungen
 
 part "Feder" = sweep(circle(d), helix(d=Dm, pitch=P, turns=n)).material("C45")
 `,
-  gehaeuse: `# p3s 0.4
+  gehaeuse: `# p3s 0.5
 # Gehäuse mit Deckel – Wandstärke, Schnitte und Prüfung
 # Tipp: Schnitt A im 3D-Fenster einschalten und die Zeichnung ansehen.
 meta titel = "Kleingehäuse"
@@ -515,7 +561,7 @@ detail "X" = area((L - 1, B/2, 1), d=8, scale=4)
 
 check "Deckel passt" = overlap("Deckel", "Gehäuse") == 0
 `,
-  neu: `# p3s 0.4
+  neu: `# p3s 0.5
 meta titel = "Neues Teil"
 
 param L = 60   # Länge
@@ -538,7 +584,7 @@ const emit = (ev, data) => (listeners[ev] || []).forEach(f => { try { f(data); }
 // ───────────────────────────── editor ─────────────────────────────
 const ta = $('#code'), hl = $('#hl'), gut = $('#gutter');
 const KW = new Set(['param', 'let', 'part', 'meta', 'fn', 'for', 'in', 'true', 'false']);
-const FN = new Set(['loft', 'distance', 'overlap', 'volume', 'plane', 'area', 'box', 'cylinder', 'cone', 'sphere', 'tube', 'extrude', 'revolve', 'hole', 'thread', 'cbore', 'screw', 'nut', 'washer', 'union', 'diff', 'intersect', 'linear', 'polar', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'sqrt', 'abs', 'floor', 'ceil', 'round', 'min', 'max', 'len', 'range', 'tol', 'pi', 'rect', 'circle', 'ring', 'polygon', 'path', 'arc', 'helix', 'sweep']);
+const FN = new Set(['frame', 'clash', 'loft', 'distance', 'overlap', 'volume', 'plane', 'area', 'box', 'cylinder', 'cone', 'sphere', 'tube', 'extrude', 'revolve', 'hole', 'thread', 'cbore', 'screw', 'nut', 'washer', 'union', 'diff', 'intersect', 'linear', 'polar', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'sqrt', 'abs', 'floor', 'ceil', 'round', 'min', 'max', 'len', 'range', 'tol', 'pi', 'rect', 'circle', 'ring', 'polygon', 'path', 'arc', 'helix', 'sweep']);
 const TOKRE = /(#[^\n]*|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|("(?:[^"\\\n]|\\.)*"?)|((?:\d+(?:\.(?!\.)\d*)?|\.\d+)(?:[eE][+-]?\d+)?(?:mm|cm|deg|in|m|°)?)|([A-Za-z_À-ɏ][\wÀ-ɏ]*)|([+\-*/%^&|=<>!?:.,()[\]{}]+)/g;
 function tokenize(src) {
   const out = [];
@@ -547,7 +593,7 @@ function tokenize(src) {
   while ((m = TOKRE.exec(src))) {
     let cls = null;
     if (m[1]) cls = 'c-com'; else if (m[2]) cls = 'c-str'; else if (m[3]) cls = 'c-num';
-    else if (m[4]) { const w = m[4]; cls = prevDot ? 'c-mth' : KW.has(w) || (K.VIEW_KEYWORDS.has(w) && /^\s*"/.test(src.slice(TOKRE.lastIndex, TOKRE.lastIndex + 20))) || (w === 'sketch' && /^\s*\{/.test(src.slice(TOKRE.lastIndex, TOKRE.lastIndex + 20))) ? 'c-kw' : /^M\d+$/.test(w) ? 'c-thr' : FN.has(w) || (K.SKETCH_DOCS[w] && src[TOKRE.lastIndex] === '(') ? 'c-fn' : null; }
+    else if (m[4]) { const w = m[4]; cls = prevDot ? 'c-mth' : KW.has(w) || (K.VIEW_KEYWORDS.has(w) && /^\s*"/.test(src.slice(TOKRE.lastIndex, TOKRE.lastIndex + 20))) || (['use', 'document'].includes(w) && /^\s*"/.test(src.slice(TOKRE.lastIndex, TOKRE.lastIndex + 20))) || (w === 'as' && /\buse\s+"[^"\n]*"\s*$/.test(src.slice(Math.max(0, m.index - 120), m.index))) || (w === 'sketch' && /^\s*\{/.test(src.slice(TOKRE.lastIndex, TOKRE.lastIndex + 20))) ? 'c-kw' : /^M\d+$/.test(w) ? 'c-thr' : FN.has(w) || (K.SKETCH_DOCS[w] && src[TOKRE.lastIndex] === '(') ? 'c-fn' : null; }
     else if (m[5]) cls = 'c-op';
     prevDot = !!(m[5] && m[5].endsWith('.'));
     if (cls) out.push({ s: m.index, e: m.index + m[0].length, cls });
@@ -810,10 +856,11 @@ function completions(src, pos, force) {
     const before = src.slice(0, ctx.inString.s - 1);
     const prefix = src.slice(ctx.inString.s, pos);
     let list = null;
-    if (/\.material\(\s*$/.test(before)) list = MATS().map(m => ({ label: m, insert: m, detail: K.NORM.MATERIALS[m].label }));
+    if (/^[ \t]*use\s*$/m.test(before.slice(before.lastIndexOf('\n') + 1))) list = docsIndex().filter(d => d.id !== S.docId).map(d => ({ label: d.title, insert: d.title, detail: 'Dokument in diesem Browser' }));
+    else if (/\.material\(\s*$/.test(before)) list = MATS().map(m => ({ label: m, insert: m, detail: K.NORM.MATERIALS[m].label }));
     else if (/\.from\(\s*$/.test(before)) { const r = fresh() || S.good; list = (r ? r.parts : []).map(p => ({ label: p.name, insert: p.name, detail: 'Teil' })); }
     else if (/view\s*=\s*$/.test(before)) list = [['front', 'Vorderansicht'], ['top', 'Draufsicht'], ['left', 'Seitenansicht'], ...((fresh() || S.good || { sections: [] }).sections.map(x => [x.name, 'Schnitt']))].map(([m, d]) => ({ label: m, insert: m, detail: d }));
-    else if (/\b(distance|overlap|volume)\([^()]*$/.test(before)) { const r = fresh() || S.good; list = (r ? r.parts : []).map(p => ({ label: p.name, insert: p.name, detail: 'Teil' })); }
+    else if (/\b(distance|overlap|volume|clash)\(|\.join\([^()]*$/.test(before)) { const r = fresh() || S.good; list = (r ? r.parts : []).map(p => ({ label: p.name, insert: p.name, detail: 'Teil' })); }
     else if (/\.face\(\s*$|\.shell\([^()]*open\s*=\s*\[?[^()\]]*$/.test(before)) list = [['>Z', 'oben'], ['<Z', 'unten'], ['<Y', 'vorne'], ['>Y', 'hinten'], ['<X', 'links'], ['>X', 'rechts']].map(([m, d]) => ({ label: m, insert: m, detail: `äußerste Fläche ${d}` }));
     else if (/fit\s*=\s*$/.test(before)) list = ['fein', 'mittel', 'grob'].map(m => ({ label: m, insert: m, detail: 'ISO 273' }));
     else if (/tol\([^,]*,\s*$/.test(before)) list = ['H7', 'H8', 'G7', 'F8', 'JS7', 'h6', 'h7', 'g6', 'f7', 'js6', 'k6', 'n6', 'p6'].map(m => ({ label: m, insert: m, detail: 'ISO 286' }));
@@ -828,7 +875,12 @@ function completions(src, pos, force) {
   if (/^\d/.test(prefix)) return null;
   const dot = src[s - 1] === '.';
   let list = [];
-  if (dot) list = Object.entries(K.METHOD_DOCS).map(([k, d]) => ({ label: '.' + k, insert: k, fn: true, detail: d.d }));
+  if (dot) {
+    // names inside a part: "Arm".kopf, a.kopf
+    const q = /"([^"\n]*)"\.$/.exec(src.slice(0, s)), r = S.good;
+    if (q && r) for (const p of r.parts) if (p.name === q[1]) for (const f of p.frames || []) list.push({ label: f.name, insert: f.name, detail: `Anschlussstelle von „${p.name}“`, kind: 'Stelle' });
+  }
+  if (dot) list = list.concat(Object.entries(K.METHOD_DOCS).map(([k, d]) => ({ label: '.' + k, insert: k, fn: true, detail: d.d })));
   else {
     const cc = callContext(src, pos);
     if (cc && cc.doc) for (const p of (cc.doc.sig[0] === '...' ? Object.keys(cc.doc.p).filter(p => p !== '...') : cc.doc.sig)) list.push({ label: p + '=', insert: p + '=', detail: cc.doc.p[p] || 'Parameter', kind: 'arg' });
@@ -1052,6 +1104,11 @@ function saveLocal() {
   ls.set('pw3d.current', S.docId);
   $('#stSave').textContent = ok ? 'lokal gespeichert' : 'nicht gespeichert (Speicher gesperrt)';
 }
+// other documents in this browser that a script uses, by title (the most recently saved one wins)
+function usedDocs(src) { return K.usedDocs(src, name => { const d = docsIndex().find(x => x.title === name && x.id !== S.docId); return d ? ls.get('pw3d.doc.' + d.id, null) : null; }); }
+// script for files and links: complete without this browser
+function fullSource(src) { try { return K.embedDocs(src, usedDocs(src)); } catch (e) { toast(e.message); return src; } }
+window.addEventListener('storage', e => { if (S.res && S.res.uses && S.res.uses.length && String(e.key).startsWith('pw3d.doc.')) scheduleEval(0); });
 function openDoc(id) {
   const src = ls.get('pw3d.doc.' + id, null);
   if (src == null) return toast('Dokument nicht gefunden');
@@ -1412,7 +1469,7 @@ function groundHit(x, y, z0) {
 }
 
 // ───────────────────────────── selection ─────────────────────────────
-const KIND = { shell: 'Wandstärke', loft: 'Übergangskörper', fillet: 'Rundung', chamfer: 'Fase', sweep: 'Austragung entlang Pfad', box: 'Quader', cylinder: 'Zylinder', cone: 'Kegel', sphere: 'Kugel', tube: 'Rohr', extrude: 'Extrusion', revolve: 'Drehkörper', hole: 'Bohrung', thread: 'Gewindebohrung', cbore: 'Senkbohrung', screw: 'Zylinderschraube', nut: 'Sechskantmutter', washer: 'Scheibe' };
+const KIND = { module: 'Dokument', shell: 'Wandstärke', loft: 'Übergangskörper', fillet: 'Rundung', chamfer: 'Fase', sweep: 'Austragung entlang Pfad', box: 'Quader', cylinder: 'Zylinder', cone: 'Kegel', sphere: 'Kugel', tube: 'Rohr', extrude: 'Extrusion', revolve: 'Drehkörper', hole: 'Bohrung', thread: 'Gewindebohrung', cbore: 'Senkbohrung', screw: 'Zylinderschraube', nut: 'Sechskantmutter', washer: 'Scheibe' };
 function select(l, o) {
   o = o || {};
   S.sel = l || null; S.selUid = l ? l.uid : null;
@@ -1492,6 +1549,16 @@ function drawOverlay() {
       });
     }
   }
+  if (S.sel && S.res && S.res.parts[S.sel.part] && S.tab === 'model') for (const f of S.res.parts[S.sel.part].frames || []) { // named places of the selected part
+    const o = [f.frame[3], f.frame[7], f.frame[11]], a = proj(o), b = proj(K.vec.add(o, K.vec.mulS([f.frame[2], f.frame[6], f.frame[10]], 26 / viewScale(o))));
+    if (a[2] >= 1) continue;
+    ov.append(svgEl('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: '#8a4fd0', 'stroke-width': 2.5 }), svgEl('circle', { cx: a[0], cy: a[1], r: 4, fill: '#fff', stroke: '#8a4fd0', 'stroke-width': 2 }));
+    const t = svgEl('text', { x: b[0] + 6, y: b[1] - 2 }); t.textContent = f.name; ov.append(t);
+  }
+  if (joinFrom && S.tab === 'model') {
+    const p = proj(joinFrom.p); ov.append(svgEl('circle', { cx: p[0], cy: p[1], r: 7, fill: '#8a4fd0', stroke: '#fff', 'stroke-width': 2 }));
+    const t = svgEl('text', { x: p[0] + 12, y: p[1] - 8 }); t.textContent = joinFrom.part.name; ov.append(t);
+  }
   if (S.assistFace && S.tab === 'model') { // coordinate system of the face under the caret
     const f = S.assistFace.frame, o = S.assistFace.center, a = proj(o);
     if (a[2] < 1) {
@@ -1539,6 +1606,7 @@ const ICONS = {
   thread: '<rect x="3" y="9" width="18" height="10" rx="1"/><path d="M9 11l6 1.5M9 13.5l6 1.5M9 16l6 1.5"/><ellipse cx="12" cy="9" rx="3" ry="1.2"/>',
   cbore: '<path d="M3 9h5v4h2v6M21 9h-5v4h-2v6"/><path d="M3 9v10h18V9"/>',
   screw: '<rect x="8" y="3" width="8" height="5" rx="1"/><path d="M10 8v13h4V8M10 11h4M10 14h4M10 17h4"/>',
+  join: '<path d="M4 14h9v6H4zM11 4h9v6h-9zM12 14V7"/><circle cx="12" cy="12" r="2"/>',
   nut: '<path d="M7 4h10l5 8-5 8H7l-5-8z"/><circle cx="12" cy="12" r="3.5"/>',
   edge: '<path d="M4 20V10a6 6 0 0 1 6-6h10"/><path d="M4 20h16V4" stroke-dasharray="2 2.5"/>',
 };
@@ -1547,7 +1615,8 @@ const TOOLS = [
   ['box', 'Quader (B) – auf Fläche oder Boden klicken', 'b'], ['cylinder', 'Zylinder (C)', 'c'], ['sphere', 'Kugel (K)', 'k'], null,
   ['edge', 'Kante runden oder fasen (R) – Kante anklicken', 'r'], null,
   ['hole', 'Bohrung (H) – Durchgangsloch ISO 273', 'h'], ['thread', 'Gewindebohrung (G) – ISO 261', 'g'], ['cbore', 'Senkbohrung für ISO 4762 (DIN 974-1)', 's'], null,
-  ['screw', 'Zylinderschraube ISO 4762 als eigenes Teil', null], ['nut', 'Sechskantmutter ISO 4032 als eigenes Teil', null],
+  ['screw', 'Zylinderschraube ISO 4762 als eigenes Teil', null], ['nut', 'Sechskantmutter ISO 4032 als eigenes Teil', null], null,
+  ['join', 'Verbinden (J) – Fläche des beweglichen Teils, dann Fläche des Ziels anklicken', 'j'],
 ];
 function buildTools() {
   const t = $('#tools');
@@ -1560,7 +1629,7 @@ function buildTools() {
   }
 }
 function setTool(t) {
-  S.tool = t; preview = null;
+  S.tool = t; preview = null; joinFrom = null;
   $$('#tools button').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   renderToolOpts();
   const hints = {
@@ -1570,6 +1639,7 @@ function setTool(t) {
     sphere: 'Auf eine Fläche oder den Boden klicken',
     hole: 'Auf eine ebene Fläche klicken – die Bohrung geht senkrecht hinein', edge: 'Kante anklicken – Rundung bzw. Fase wird ins Skript geschrieben (.fillet/.chamfer mit at=…)', thread: 'Auf eine ebene Fläche klicken – Gewindebohrung', cbore: 'Auf eine ebene Fläche klicken – Senkbohrung',
     screw: 'Auf eine Fläche oder ein Loch klicken – Schraube als neues Teil', nut: 'Klicken – Mutter als neues Teil',
+    join: 'Zwei Flächen nacheinander anklicken: zuerst die des Teils, das bewegt werden soll, dann das Ziel',
   };
   $('#hint').textContent = VIEWER ? 'Ziehen dreht · zwei Finger oder Rad zoomen · Element antippen' : (hints[t] || '');
   requestDraw();
@@ -1652,6 +1722,7 @@ function toolPreview(x, y) {
   const t = S.tool, T = S.topt;
   if (t === 'edge') { const h = edgeAt(x, y); preview = h ? { edge: h, label: `${(T.emode || 'fillet') === 'fillet' ? 'R' : 'Fase '}${fmtDE(T.er || 2)} · Kante bei (${h.e.mid.map(v => fmtDE(v, 1)).join('; ')})` } : null; return; }
   const tg = toolTarget(x, y);
+  if (t === 'join') { preview = tg && tg.part && !tg.bad ? { p: tg.hit.point, r: 0, label: tg.part.name } : null; return; }
   if (!tg || tg.bad) { preview = null; $('#hint').textContent = tg && tg.bad || $('#hint').textContent; return; }
   const th = K.NORM.METRIC[T.size];
   let r = 5, label = '';
@@ -1690,6 +1761,27 @@ async function boundPlacement(tg, make) {
   }
   return null;
 }
+// connect two parts with .join: the part that comes later in the script is moved
+let joinFrom = null;
+async function joinClick(tg) {
+  if (!tg.part || tg.ground) return toast('Auf die Fläche eines Teils klicken');
+  const n = K.vec.norm(tg.hit.normal), pick = { part: tg.part, p: tg.hit.point, n };
+  if (!joinFrom) { joinFrom = pick; $('#hint').textContent = `„${pick.part.name}“ gewählt – jetzt die Fläche des Ziels anklicken`; return requestDraw(); }
+  let a = joinFrom, b = pick;
+  if (a.part.name === b.part.name) return toast('Das ist dasselbe Teil – eine Fläche eines anderen Teils anklicken');
+  const swap = a.part.stmt.s < b.part.stmt.s; if (swap) [a, b] = [b, a];
+  if (a.part.stmt.k !== 'part') return toast('Das bewegliche Teil braucht einen Namen: part "…" =');
+  const src = ta.value, box = q => q.part.props.bbox;
+  // the outermost face in an axis direction by its name, otherwise the face at the clicked point
+  const sel = q => { const i = q.n.findIndex(v => Math.abs(v) > 0.9999); if (i < 0) return q.p; const up = q.n[i] > 0; return Math.abs(q.p[i] - box(q)[up ? 'max' : 'min'][i]) < 0.01 ? (up ? '>' : '<') + 'XYZ'[i] : q.p; };
+  const out = K.applyEdits(src, K.joinFacesEdit(S.res, a.part, sel(a), b.part, sel(b)).edits);
+  const r = await geo.run(out);
+  joinFrom = null; setTool('join');
+  if (ta.value !== src) return toast('Das Skript wurde inzwischen geändert – bitte noch einmal');
+  if (r.errors.length) return toast('Verbinden nicht möglich: ' + r.errors[0].msg);
+  setSource(out, { now: true });
+  toast(`„${a.part.name}“ auf „${b.part.name}“ gesetzt` + (swap ? ' (das später definierte Teil bewegt sich)' : '') + ' – Drehung und Abstand rechts');
+}
 let placing = false;
 async function toolClick(x, y) {
   if (placing) return;
@@ -1710,6 +1802,7 @@ async function placeTool(x, y) {
   }
   const tg = toolTarget(x, y);
   if (!tg) return;
+  if (t === 'join' && !tg.cap) return joinClick(tg);
   if (tg.bad) return toast(tg.bad);
   const f = v => fmt(v, 3);
   const rot = ROT_FOR(tg.n);
@@ -2010,6 +2103,7 @@ function renderInspector() {
     const f = K.leafFeature(l);
     const info = el('div', { class: 'kv' });
     const kv = (k, v) => info.append(el('span', { class: 'k' }, k), el('span', { class: 'v' }, v));
+    if (l.kind === 'module') kv('Dokument', l.doc);
     if (l.norm) kv('Norm', l.norm.std);
     if (f && f.hole) {
       kv('Ø Bohrung', fmtDE(f.d) + (f.tol ? ' ' + f.tol.code : ''));
@@ -2024,7 +2118,7 @@ function renderInspector() {
     if (l.norm && l.norm.verify || (f && (f.thread || f.cbore || f.stdLabel))) sSel.append(el('div', { class: 'verify mt6' }, '⚠ Normwerte aus Sekundärquellen – vor Fertigung gegen die Norm prüfen.'));
     // argument fields
     const fl = el('div', { class: 'fields mt6' });
-    for (const [name, label] of (ARGS[l.kind] || [])) {
+    for (const [name, label] of (l.kind === 'module' ? Object.keys(l.args).filter(k => typeof l.args[k] === 'number').map(k => [k, k]) : ARGS[l.kind] || [])) {
       const cur = l.args[name];
       let input;
       if (name === 'size' && (cur == null || typeof cur === 'object' || typeof cur === 'string')) {
@@ -2099,6 +2193,16 @@ function renderInspector() {
     sSel.append(fr2);
     const fr = l.chain.find(c => c.op === 'from');
     if (fr) { const fa = fr.node.args[0]; const local = !at || l.chain.indexOf(at) < l.chain.indexOf(fr); sSel.append(el('div', { class: 'muted mt6' }, `Lage relativ zu ${fa ? S.src.slice(fa.s, fa.e) : '?'} (.from)` + (local ? ' – Position in dessen Koordinaten' : ''))); }
+    const jn = [...l.chain].reverse().find(c => c.op === 'join');
+    if (jn) {
+      const fj = el('div', { class: 'fields mt6' }), [own, to] = jn.node.args.map(a => S.src.slice(a.s, a.e));
+      for (const [k, label] of [['turn', 'Drehung °'], ['slide', 'Abstand']]) {
+        const input = el('input', { id: 'ij_' + k, type: 'number', step: 'any', value: fmt(jn.args[k], 3) });
+        input.onchange = () => { if (isFinite(+input.value)) commitEdit(K.joinEdit(S.res, jn, k, +input.value)); };
+        fj.append(el('label', { for: input.id }, label), input);
+      }
+      sSel.append(el('div', { class: 'muted mt6' }, `Verbunden: ${own} auf ${to}`), fj);
+    }
     sSel.append(el('div', { class: 'row mt6' },
       el('button', { onclick: () => { ta.focus(); ta.setSelectionRange(l.nodeS, l.nodeE); scrollToPos(l.nodeS); flashCode(l.nodeS, l.nodeE); } }, 'Im Skript zeigen'),
       el('button', { onclick: deleteSel }, 'Löschen'),
@@ -2106,6 +2210,28 @@ function renderInspector() {
   }
   renderInspectorRest(r, l, sPart, sP, sDoc, focusId);
 }
+// ── all positions of a parameter: collisions and checks between its minimum and maximum
+const withoutValue = (src, p) => src.slice(0, p.node.s) + src.slice(p.node.e);
+let sweepNo = 0;
+async function sweepParam(p) {
+  const no = ++sweepNo, r = S.res, src = r.src, docs = usedDocs(src), rest = withoutValue(src, p), [a, b] = p.range, N = 36, bad = [];
+  const say = (text, more) => { S.sweep = Object.assign({ name: p.name, rest, text }, more); if (S.res && !S.inspLock) renderInspector(); };
+  for (let i = 0; i <= N; i++) {
+    if (no !== sweepNo) return;
+    if (withoutParam(p.name) !== rest) { S.sweep = null; return; } // the script was changed
+    if (i % 6 === 0) say(`wird geprüft … ${Math.round(i / N * 100)} %`);
+    const v = a + (b - a) * i / N;
+    let q;
+    try { q = await geo.call('probe', { src, docs, params: { [p.name]: v } }); } catch (e) { return say('Prüfung fehlgeschlagen: ' + e.message, { bad: true }); }
+    const why = q.errors[0] || (q.clashes.length ? q.clashes.map(c => `${c.a} – ${c.b}`).join(', ') : q.failed.map(f => `„${f}“`).join(', '));
+    if (why) bad.push({ v, why, i });
+  }
+  if (!bad.length) return say(`${fmtDE(a)} … ${fmtDE(b)}: frei, ${N + 1} Stellungen geprüft`);
+  const runs = []; for (const x of bad) { const l = runs[runs.length - 1]; if (l && l.i1 === x.i - 1) { l.i1 = x.i; l.b = x.v; } else runs.push({ a: x.v, b: x.v, i1: x.i }); }
+  const why = [...new Set(bad.flatMap(x => x.why.split(', ')))];
+  say(`Problem bei ${runs.map(q => q.a === q.b ? fmtDE(q.a, 1) : `${fmtDE(q.a, 1)} … ${fmtDE(q.b, 1)}`).join(' und ')}: ${why.slice(0, 3).join(', ')}${why.length > 3 ? ', …' : ''}`, { bad: true, at: +bad[0].v.toFixed(3) });
+}
+function withoutParam(name) { const p = S.res && S.res.params.find(x => x.name === name); return p ? withoutValue(S.res.src, p) : null; }
 function renderInspectorRest(r, l, sPart, sP, sDoc, focusId) {
   // part
   sPart.innerHTML = '';
@@ -2136,7 +2262,13 @@ function renderInspectorRest(r, l, sPart, sP, sDoc, focusId) {
     row('Geometrie', 'exakt (B-Rep), ' + (pr.valid ? 'gültig' : 'ungültig'));
     row('Anzeige', `${pr.tris.toLocaleString('de-DE')} Dreiecke`);
     sPart.append(kv);
-  } else sPart.append(el('h3', null, 'Teile'), el('div', { class: 'muted' }, r.parts.map(p => p.name).join(', ') || 'Keine Teile'));
+  } else if (!r.parts.length) sPart.append(el('h3', null, 'Teile'), el('div', { class: 'muted' }, 'Keine Teile'));
+  else {
+    const mass = r.parts.every(p => p.props.mass != null) ? r.parts.reduce((a, p) => a + p.props.mass, 0) : null;
+    const tb = el('table', { class: 'bom' }, el('tr', null, el('th', null, 'Pos.'), el('th', null, 'Menge'), el('th', null, 'Benennung')));
+    for (const b of K.bom(r)) tb.append(el('tr', { title: [b.nr, b.material, b.note].filter(Boolean).join(' · '), onclick: () => select(r.parts[b.parts[0]].leaves[0]) }, el('td', null, b.pos), el('td', null, b.qty), el('td', null, b.name, b.nr ? el('span', { class: 'muted' }, ' ' + b.nr) : null)));
+    sPart.append(el('h3', null, 'Stückliste'), tb, el('div', { class: 'muted mt6' }, mass != null ? 'Masse gesamt: ' + (mass >= 1000 ? fmtDE(mass / 1000, 3) + ' kg' : fmtDE(mass, 1) + ' g') : 'Masse: nicht alle Teile haben einen Werkstoff'));
+  }
   // parameters
   sP.innerHTML = '';
   sP.append(el('h3', null, 'Parameter'));
@@ -2164,6 +2296,11 @@ function renderInspectorRest(r, l, sPart, sP, sDoc, focusId) {
     slider.onchange = () => { if (!sliding) return; sliding = false; S.inspLock = false; hPush(ta.value, [ta.selectionStart, ta.selectionEnd], false); scheduleEval(0); };
     nin.onchange = () => { if (isFinite(+nin.value)) setVal(+nin.value); };
     box.append(slider, nin);
+    if (p.range && (r.parts.length > 1 || r.checks.length)) {
+      const sw = S.sweep && S.sweep.name === p.name && S.sweep.rest === withoutValue(r.src, p) ? S.sweep : null;
+      box.append(el('div', { class: 'sweep' }, el('button', { title: 'Alle Stellungen zwischen Minimum und Maximum auf Kollisionen und Prüfungen testen', onclick: () => sweepParam(p) }, 'Bereich prüfen'),
+        el('span', { class: 'swtext ' + (sw && sw.bad ? 'bad' : 'muted') }, sw ? sw.text : ''), sw && sw.at != null && editable ? el('button', { onclick: () => setVal(sw.at) }, 'Zeigen') : null));
+    }
     sP.append(box);
   }
   // document
@@ -2207,7 +2344,7 @@ function drawOpts() { return { sheet: $('#dSheet').value, scale: $('#dScale').va
 // ── drawing computation: hidden-line removal runs in its own worker, results are cached
 const HLR_CACHE = new Map();
 async function computeHLR(shape, views) {
-  const bin = await geo.call('bin', { key: shape.part, cut: shape.cut });
+  const bin = await geo.call('bin', { key: shape.part, cut: shape.cut, keys: shape.all });
   return (await hlrCall())('hlr', { bin, views });
 }
 function drawingFor(r, idx, opts) {
@@ -2222,7 +2359,8 @@ async function renderDrawing() {
   ps.innerHTML = '';
   if (!r || !r.parts.length) { $('.paper').innerHTML = ''; return; }
   r.parts.forEach((p, i) => ps.append(el('option', { value: i }, p.name)));
-  ps.value = prev && +prev < r.parts.length ? prev : (S.sel ? S.sel.part : 0);
+  if (r.parts.length > 1) ps.append(el('option', { value: D.ASSEMBLY }, 'Baugruppe mit Stückliste'));
+  ps.value = prev && +prev < r.parts.length && (+prev >= 0 || r.parts.length > 1) ? prev : (S.sel ? S.sel.part : 0);
   const seq = ++drawSeq, t0 = performance.now();
   const msg = $('#drawMsg');
   const busy = setTimeout(() => { if (seq === drawSeq) { msg.textContent = 'Zeichnung wird berechnet (verdeckte Kanten) …'; msg.classList.remove('hidden'); $('.paper').classList.add('busy'); } }, 150);
@@ -2316,10 +2454,10 @@ async function saveP3S() {
   if (window.showSaveFilePicker && !EMBEDDED) {
     try {
       const h = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'Pauls-3D-Skript', accept: { 'text/plain': ['.p3s'] } }] });
-      const w = await h.createWritable(); await w.write(S.src); await w.close(); toast('Gespeichert: ' + h.name); return;
+      const w = await h.createWritable(); await w.write(fullSource(S.src)); await w.close(); toast('Gespeichert: ' + h.name); return;
     } catch (e) { if (e.name === 'AbortError') return; }
   }
-  download(name, S.src, 'text/plain;charset=utf-8');
+  download(name, fullSource(S.src), 'text/plain;charset=utf-8');
 }
 function needModel() { if (!S.good || !S.good.parts.length) { toast('Kein Modell zum Exportieren'); return null; } return S.good; }
 const ACTS = {
@@ -2327,14 +2465,20 @@ const ACTS = {
   docs: showDocs,
   open: () => $('#fileIn').click(),
   save: saveP3S,
-  '3mf': () => { const r = needModel(); if (r) download(fileBase() + '.3mf', IO.threeMF(r), 'model/3mf'); },
-  x3mf: () => { const r = needModel(); if (r) download(fileBase() + '.3mf', IO.threeMF(r), 'model/3mf'); },
+  '3mf': () => { const r = needModel(); if (r) download(fileBase() + '.3mf', IO.threeMF(Object.assign({}, r, { src: fullSource(r.src) })), 'model/3mf'); },
+  x3mf: () => { const r = needModel(); if (r) download(fileBase() + '.3mf', IO.threeMF(Object.assign({}, r, { src: fullSource(r.src) })), 'model/3mf'); },
   xstl: () => { const r = needModel(); if (r) download(fileBase() + '.stl', IO.stl(r.parts, fileBase()), 'model/stl'); },
-  xglb: () => { const r = needModel(); if (r) download(fileBase() + '.glb', IO.glb(r), 'model/gltf-binary'); },
+  xglb: () => { const r = needModel(); if (r) download(fileBase() + '.glb', IO.glb(Object.assign({}, r, { src: fullSource(r.src) })), 'model/gltf-binary'); },
   xpdf: async () => { const dw = await ensureDrawing(); if (dw) download(fileBase() + '.pdf', D.toPDF(dw, S.good.meta), 'application/pdf'); },
   xsvg: async () => { const dw = await ensureDrawing(); if (dw) download(fileBase() + '.svg', D.toSVG(dw), 'image/svg+xml'); },
   xstep: async () => { const r = needModel(); if (r) { try { download(fileBase() + '.step', await geo.call('step', { keys: r.parts.map(p => p.solid.key) }), 'model/step'); } catch (e) { toast('STEP-Export fehlgeschlagen: ' + e.message); } } },
   xdxf: async () => { const dw = await ensureDrawing(); if (dw) download(fileBase() + '.dxf', D.toDXF(dw), 'application/dxf'); },
+  xbom: () => {
+    const r = needModel(); if (!r) return;
+    const q = v => /[";\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+    const rows = [['Pos.', 'Menge', 'Benennung', 'Sachnummer / Norm', 'Werkstoff', 'Bemerkung', 'Masse gesamt (g)']].concat(K.bom(r).map(b => [b.pos, b.qty, b.name, b.nr, b.material, b.note, b.mass == null ? '' : fmtDE(b.mass, 1)]));
+    download(fileBase() + '_Stueckliste.csv', '\ufeff' + rows.map(x => x.map(v => q(String(v))).join(';')).join('\r\n') + '\r\n', 'text/csv;charset=utf-8');
+  },
   xdxf12: async () => { const dw = await ensureDrawing(); if (dw) download(fileBase() + '_R12.dxf', D.toDXF(dw, { version: 'R12' }), 'application/dxf'); },
 };
 for (const k of Object.keys(EXAMPLES)) if (k !== 'neu') ACTS['ex:' + k] = () => { newDoc(EXAMPLES[k], true); toast('Beispiel geladen – als eigenes Dokument gespeichert'); };
@@ -2343,7 +2487,7 @@ async function ensureDrawing() {
   if (S.tab !== 'draw' || !lastDrawing) {
     const idx = Math.min(+($('#dPart').value || 0), r.parts.length - 1);
     toast('Zeichnung wird berechnet …');
-    lastDrawing = await drawingFor(r, S.sel ? S.sel.part : idx, drawOpts());
+    lastDrawing = await drawingFor(r, S.sel && idx !== D.ASSEMBLY ? S.sel.part : idx, drawOpts());
   }
   return lastDrawing;
 }
@@ -2393,11 +2537,11 @@ function showDocs() {
 }
 $('#bShare').onclick = async () => {
   if (window.claude) { // artifact: links with #s=… are not passed through, so share the script itself
-    try { await navigator.clipboard.writeText(S.src); toast('Skript in die Zwischenablage kopiert – zum Teilen einfügen'); } catch (e) { toast('Kopieren nicht möglich'); }
+    try { await navigator.clipboard.writeText(fullSource(S.src)); toast('Skript in die Zwischenablage kopiert – zum Teilen einfügen'); } catch (e) { toast('Kopieren nicht möglich'); }
     return;
   }
   try {
-    const code = await IO.encodeShare(S.src);
+    const code = await IO.encodeShare(fullSource(S.src));
     const url = location.href.split('#')[0] + '#s=' + code;
     const box = el('div');
     const inp = el('input', { type: 'text', value: url, style: 'width:100%', readonly: '' });
@@ -2463,6 +2607,18 @@ part "Platte" = extrude(kontur, 8)</pre>
 Bogen: <code>arc(M, A, B)</code> läuft gegen den Uhrzeigersinn um M. Abhängigkeiten: <code>fix</code>, <code>horizontal</code>, <code>vertical</code>, <code>parallel</code>, <code>perpendicular</code>, <code>tangent</code>, <code>equal</code>, <code>symmetric</code>, <code>on</code>, <code>round(A, B, 5)</code>. Maße: <code>distance</code> (auch mit <code>"x"</code> oder <code>"y"</code>), <code>length</code>, <code>radius</code>, <code>diameter</code>, <code>angle</code>.<br>
 Auf eine Fläche setzen: <code>extrude(kontur, 5).from(g.face("&gt;Z"))</code>. Bis zu einer Fläche: <code>extrude(kontur, to=g.face("&gt;Z"))</code>.<br>
 Tasten im Reiter Skizze: L Linie · R Rechteck · K Kreis · B Bogen · D Maß · H waagerecht · V senkrecht · T tangential · F fest · Entf löschen · Esc beenden.</p>
+<h3>Module und Baugruppen</h3>
+<pre>fn arm(L, t=8) {                 # mehrere Zeilen, die letzte ist das Ergebnis
+  let kopf = frame((L, 0, t))    # Anschlussstelle, von außen: a.kopf
+  box(L, 16, t).at(0, -8, 0)
+}
+part "Fuß" = box(40, 40, 10)
+part "Arm" = arm(80).join("&lt;Z", "Fuß".face("&gt;Z"), turn=w)
+part "Stift" = cylinder(6, 20).from("Arm".kopf).bom(nr="PW-0410")
+check "Kollision" = clash() == 0</pre>
+<p><code>.join(eigene Stelle, Ziel)</code> setzt ein Teil auf ein anderes: Zwei Flächen liegen aneinander, Anschlussstellen übereinander. <code>turn</code> dreht um die Achse, <code>slide</code> verschiebt entlang der Achse; mit einem <code>param</code> bewegst du die Baugruppe am Schieberegler. Das Werkzeug <b>Verbinden</b> (J) schreibt das nach zwei Klicks. <b>Bereich prüfen</b> am Schieberegler testet 37 Stellungen auf Kollisionen und Prüfungen.<br>
+<code>use "Winkel" as winkel</code> holt ein anderes Dokument aus diesem Browser (nach seinem Titel), <code>winkel(L=60)</code> ergibt sein Teil mit anderen Parametern, <code>part="Deckel"</code> wählt eines von mehreren. Beim Teilen und Speichern wird es als <code>document "Winkel" { … }</code> eingebettet.<br>
+Die Stückliste steht rechts, wenn nichts ausgewählt ist, und in der Zeichnung unter Teil → „Baugruppe mit Stückliste“. Gleiche Teile werden gezählt, <code>.bom(nr=…, note=…)</code> ergänzt Angaben.</p>
 <h3>Hohlkörper und Übergänge</h3>
 <pre>part "Dose" = box(80, 50, 30).fillet(4, "|Z").shell(2, open="&gt;Z")   # 2 mm Wand, oben offen
 part "Trichter" = loft((rect(40, 30, r=5), 0), (circle(20), 30))       # (Querschnitt, Höhe), …
@@ -2554,7 +2710,9 @@ window.PW3D = {
 // ───────────────────────────── start ─────────────────────────────
 // run: function that answers service requests; hlr: () → Promise of such a function for drawings
 async function start(run, hlr) {
-  geo = window.PW3D_SERVICE.createClient(run); hlrCall = hlr;
+  geo = window.PW3D_SERVICE.createClient(run);
+  const plain = geo.run;
+  geo.run = (src, opts) => plain(src, Object.assign({ docs: usedDocs(src) }, opts)); hlrCall = hlr;
   buildTools(); setTool('select');
   let src = null;
   const m = /[#&]s=([A-Za-z0-9_-]+)/.exec(location.hash);
