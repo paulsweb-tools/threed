@@ -290,7 +290,9 @@ html.viewer #edPane, html.viewer #insp, html.viewer #tools, html.viewer .split, 
 <input type="file" id="fileIn" accept=".p3s,.txt,.3mf,.glb" class="hidden">
 <dialog id="dlg"><div class="dh"><h2 id="dlgT"></h2><button id="dlgX" aria-label="Schließen">✕</button></div><div class="db" id="dlgB"></div></dialog>
 
+<script src="sketch.js"></script>
 <script src="kernel.js"></script>
+<script src="service.js"></script>
 <script src="drawing.js"></script>
 <script src="io.js"></script>
 <script>
@@ -447,7 +449,9 @@ part "Teil 1" = box(L, 40, 10)
 };
 
 // ───────────────────────────── state ─────────────────────────────
-const kern = K.createKernel();
+// Exact geometry lives in a background worker (service.js). geo.run(source) → evaluation result, geo.call(…) asks
+// for sections, exports etc. Both are set when the kernel is loaded; hlrCall starts a second worker for drawings.
+let geo = null, hlrCall = null;
 const S = {
   src: '', res: null, good: null, selUid: null, sel: null, hover: null, tool: 'select', tab: 'model',
   topt: { size: 'M6', fit: 'mittel', depth: '', mode: 'add', bind: true, bw: 20, bh: 20, cd: 20, ch: 20 },
@@ -859,8 +863,35 @@ function scheduleEval(ms) {
   if (ms < 0) evalRaf = requestAnimationFrame(doEval);
   else evalTimer = setTimeout(doEval, ms);
 }
-function doEval() {
-  const res = kern.run(S.src);
+// One evaluation at a time; changes made meanwhile are evaluated together afterwards.
+let evalBusy = false, evalAgain = false, docNo = 0;
+async function doEval() {
+  if (!geo) return;
+  if (evalBusy) { evalAgain = true; return; }
+  evalBusy = true;
+  const doc = docNo, slow = setTimeout(() => { $('#stEval').textContent = '● wird berechnet …'; }, 400);
+  let res = null;
+  try { res = await geo.run(S.src); } catch (e) { $('#stEval').textContent = 'Auswertung fehlgeschlagen'; toast('Auswertung fehlgeschlagen: ' + e.message); }
+  clearTimeout(slow);
+  evalBusy = false;
+  if (res && doc === docNo) showResult(res);
+  if (evalAgain) { evalAgain = false; doEval(); }
+}
+// is the shown result the one of the current text?
+const settled = () => !!S.res && S.res.src === ta.value && !evalBusy;
+// Edits are made for the text of a result. If the text has changed since then, move them; null if they are affected.
+function rebaseEdits(edits, from, to) {
+  if (from === to) return edits;
+  let a = 0; const n = Math.min(from.length, to.length);
+  while (a < n && from[a] === to[a]) a++;
+  let b = 0; while (b < n - a && from[from.length - 1 - b] === to[to.length - 1 - b]) b++;
+  const end = from.length - b, d = to.length - from.length;
+  const out = [];
+  for (const e of edits) { if (e.e <= a) out.push(e); else if (e.s >= end) out.push(Object.assign({}, e, { s: e.s + d, e: e.e + d })); else return null; }
+  return out;
+}
+function showResult(res) {
+  const current = res.src === S.src;
   S.res = res;
   if (!res.errors.length || res.parts.length) S.good = res;
   // restore selection by uid, else by kind+ordinal
@@ -869,19 +900,17 @@ function doEval() {
     if (!l && S.selKey) l = res.leaves.filter(x => x.kind === S.selKey.kind && x.part === S.selKey.part)[S.selKey.n];
     S.sel = l || null; if (!l) S.selUid = null;
   }
-  if (S.pendingSelectEnd != null) {
+  if (current && S.pendingSelectEnd != null) {
     const l = res.leaves.find(x => x.nodeE === S.pendingSelectEnd && x.edgeOp);
     S.pendingSelectEnd = null;
     if (l) { S.sel = l; S.selUid = l.uid; }
   }
-  if (S.pendingSelectAt != null) {
+  if (current && S.pendingSelectAt != null) {
     const l = res.leaves.find(x => x.nodeS === S.pendingSelectAt);
     S.pendingSelectAt = null;
     if (l) { S.sel = l; S.selUid = l.uid; }
   }
-  updateMarks();
-  renderHL();
-  renderOut();
+  if (current) { updateMarks(); renderHL(); renderOut(); } // positions fit only the text they were made for
   const stale = !!(res.errors.length && !res.parts.length && S.good && S.good !== res && S.good.parts.length);
   S.stale = stale;
   wrap.classList.toggle('stale', stale);
@@ -949,7 +978,8 @@ function newDoc(src, demo) { saveLocal(); S.docId = null; S.demo = !!demo; loadS
 function loadSource(src) {
   S.selUid = null; S.sel = null; S.fitted = false;
   H.list = []; H.i = -1;
-  kern.clearCache();
+  docNo++;
+  if (geo) geo.call('clear');
   setSource(src, { now: true, sel: [0, 0] });
   ta.scrollTop = 0;
 }
@@ -1030,23 +1060,38 @@ function faceCut() {
   const deg = Math.PI / 180, steep = Math.abs(n[2]) > 0.9;
   animateTo(steep ? cam.az : Math.atan2(n[1], n[0]) + 35 * deg, steep ? Math.sign(n[2]) * 40 * deg : Math.max(-60 * deg, Math.min(60 * deg, Math.asin(n[2]) + 25 * deg)));
 }
-function updateCut() {
-  const secs = S.res ? S.res.sections : [], sec = secs.find(x => x.name === S.cut) || null;
+let cutNo = 0;
+async function updateCut() {
+  const r = S.res, secs = r ? r.sections : [], sec = secs.find(x => x.name === S.cut) || null, no = ++cutNo;
+  showCutPad(secs, sec);
+  let cuts = [];
+  if (sec) {
+    try { cuts = await Promise.all(r.parts.map(p => sectionOf(p, sec.value))); }
+    catch (e) { if (no === cutNo && r === S.res && !evalBusy) toast('Schnitt fehlgeschlagen: ' + e.message); }
+    if (no !== cutNo) return; // a newer model or another section
+  }
   S.cutPlane = sec ? sec.value : null; S.caps = [];
   if (gl) for (const c of G.caps) { gl.deleteBuffer(c.pos); gl.deleteBuffer(c.edges); }
   G.caps = [];
-  if (sec) for (const part of S.res.parts) {
-    let cut = null;
-    try { cut = K.sectionPart(part, sec.value); } catch (e) { toast('Schnitt fehlgeschlagen: ' + K.occMsg(e)); }
+  cuts.forEach((cut, i) => {
+    const part = r.parts[i];
     for (const c of cut ? cut.caps : []) {
       S.caps.push({ part, pos: c.pos });
       if (gl) G.caps.push({ pos: buf(c.pos), n: c.pos.length / 3, edges: buf(new Float32Array(c.segs.flat(2))), ne: c.segs.length * 2, color: hexRGB(part.color) });
     }
-  }
+  });
+  requestDraw();
+}
+// a part cut by a plane (exact, from the kernel) or null
+async function sectionOf(part, plane) {
+  const c = await geo.call('section', { key: part.solid.key, plane: { p: plane.p, n: plane.n } });
+  return c && Object.assign(c, { shape: { cut: c.key }, props: part.props });
+}
+function showCutPad(secs, sec) {
   const pad = $('#cutPad');
   pad.innerHTML = '';
   pad.classList.toggle('hidden', !secs.length);
-  if (secs.length) pad.append(el('span', { class: 'muted' }, 'Schnitt'), ...[null, ...secs.map(x => x.name)].map(n => el('button', { class: n === (sec ? sec.name : null) ? 'on' : '', 'data-cut': n || '', title: n ? `Schnitt ${n} zeigen` : 'Ganzes Modell zeigen', onclick: () => { S.cut = n; updateCut(); faceCut(); requestDraw(); } }, n || 'aus')));
+  if (secs.length) pad.append(el('span', { class: 'muted' }, 'Schnitt'), ...[null, ...secs.map(x => x.name)].map(n => el('button', { class: n === (sec ? sec.name : null) ? 'on' : '', 'data-cut': n || '', title: n ? `Schnitt ${n} zeigen` : 'Ganzes Modell zeigen', onclick: async () => { S.cut = n; await updateCut(); faceCut(); } }, n || 'aus')));
 }
 function uploadMeshes() {
   if (!gl) return;
@@ -1060,18 +1105,20 @@ function uploadMeshes() {
   }
   updateGhost();
 }
-function updateGhost() {
+let ghostNo = 0;
+async function updateGhost() {
   if (!gl) return;
-  if (G.ghost) { gl.deleteBuffer(G.ghost.pos); gl.deleteBuffer(G.ghost.edges); G.ghost = null; }
-  const l = S.sel;
-  if (!l || !l.local) return;
+  const l = S.sel, no = ++ghostNo;
   let lm = null;
-  try { lm = K.leafMesh(l); } catch (e) { return; }
+  if (l && l.local) try { lm = await geo.call('ghost', { no: S.res.no, uid: l.uid }); } catch (e) { /* not shown */ }
+  if (no !== ghostNo) return;
+  if (G.ghost) { gl.deleteBuffer(G.ghost.pos); gl.deleteBuffer(G.ghost.edges); G.ghost = null; requestDraw(); }
   if (!lm) return;
   const bb = sceneBBox();
   const P = lm.pos.slice(), E = lm.lines.slice();
   for (const A of [P, E]) for (let i = 0; i < A.length; i += 3) { const q = clampBox([A[i], A[i + 1], A[i + 2]], bb); A[i] = q[0]; A[i + 1] = q[1]; A[i + 2] = q[2]; }
   G.ghost = { pos: buf(P), n: P.length / 3, edges: buf(E), ne: E.length / 3, neg: l.sign < 0 };
+  requestDraw();
 }
 function clampBox(p, bb, l) { // keep "through" holes from drawing kilometres of ghost
   if (!bb) return p;
@@ -1539,10 +1586,10 @@ function nextPartName(base) { const names = new Set(S.res.parts.map(p => p.name)
 function lineEndAfter(src, e) { const m = /^[ \t]*(#|\/\/)[^\n]*/.exec(src.slice(e)); return m ? e + m[0].length : e; }
 // Place an element relative to the clicked face: names the body if needed and writes .at(…).from(body.face(…)).
 // make(xy, format) returns the call without .from. Returns null if the face cannot be referenced.
-function boundPlacement(tg, make) {
+async function boundPlacement(tg, make) {
   const leaf = tg.hit && tg.hit.leaf, nb = leaf && K.nameBodyEdit(S.res, leaf);
   if (!nb) return null;
-  const base = K.applyEdits(ta.value, nb.edits), r1 = kern.run(base), body = r1.env && r1.env.vars.get(nb.name);
+  const base = K.applyEdits(ta.value, nb.edits), r1 = await geo.run(base), body = r1.env && r1.env.vars.get(nb.name);
   if (!(body instanceof K.Solid)) return null;
   const f3 = v => fmt(v, 3);
   // the outermost face in a direction, otherwise (sloped, pocket floor) the face at the clicked point
@@ -1550,7 +1597,7 @@ function boundPlacement(tg, make) {
   tries.push(`at=(${tg.p.map(f3).join(', ')})`);
   for (const sel of tries) {
     // let the kernel resolve the reference, then check that it is the clicked face
-    const probe = base + `\nlet p3d_probe = ${nb.name}.face(${sel})`, rp = kern.run(probe), face = rp.env && rp.env.vars.get('p3d_probe');
+    const probe = base + `\nlet p3d_probe = ${nb.name}.face(${sel})`, rp = await geo.run(probe), face = rp.env && rp.env.vars.get('p3d_probe');
     if (!(face instanceof K.Face) || K.vec.dot(face.normal, tg.n) < 0.999) continue;
     const q = K.M4.apply(K.M4.invert(face.frame), tg.p);
     if (Math.abs(q[2]) > 0.02) continue;
@@ -1559,8 +1606,15 @@ function boundPlacement(tg, make) {
   }
   return null;
 }
-function toolClick(x, y) {
-  const t = S.tool, T = S.topt;
+let placing = false;
+async function toolClick(x, y) {
+  if (placing) return;
+  if (!settled()) return toast('Einen Moment, das Modell wird noch berechnet');
+  placing = true;
+  try { await placeTool(x, y); } catch (e) { toast('Einfügen fehlgeschlagen: ' + e.message); } finally { placing = false; }
+}
+async function placeTool(x, y) {
+  const t = S.tool, T = S.topt, src0 = ta.value;
   if (t === 'edge') {
     const h = edgeAt(x, y);
     if (!h) return toast('Keine Kante getroffen – näher an eine Kante klicken');
@@ -1614,7 +1668,8 @@ function toolClick(x, y) {
     const head = call.slice(0, call.search(/\.(rot|at)\(/));
     const shape = t === 'box' ? `box(${f(T.bw)}, ${f(T.bw)}, ${f(T.bh)})` : head;
     const place = t === 'box' ? pos(-T.bw / 2, -T.bw / 2, cut ? -T.bh : 0) : pos(0, 0, t === 'cylinder' && cut ? -T.ch : 0);
-    const b = boundPlacement(tg, (q, f3) => shape + place(q, f3));
+    const b = await boundPlacement(tg, (q, f3) => shape + place(q, f3));
+    if (ta.value !== src0) return toast('Das Skript wurde inzwischen geändert – bitte noch einmal klicken');
     if (b) {
       let out, start;
       if (newPart) {
@@ -1625,8 +1680,9 @@ function toolClick(x, y) {
         out = b.base.slice(0, end) + lead + b.call + b.base.slice(end); start = end + lead.length;
       }
       // only keep it if the element really lands at the clicked place (e.g. not when the part moves the body afterwards)
-      const l = kern.run(out).leaves.find(k => k.nodeS === start);
+      const l = (await geo.run(out)).leaves.find(k => k.nodeS === start);
       const corner = l && K.M4.apply(l.M, t === 'box' ? [T.bw / 2, T.bw / 2, cut ? T.bh : 0] : [0, 0, t === 'cylinder' && cut ? T.ch : 0]);
+      if (ta.value !== src0) return toast('Das Skript wurde inzwischen geändert – bitte noch einmal klicken');
       if (l && K.vec.len(K.vec.sub(corner, b.world)) < 0.05) {
         S.pendingSelectAt = start;
         setSource(out, { now: true });
@@ -1667,7 +1723,7 @@ wrap.addEventListener('pointerdown', e => {
   if (pointers.size === 2) { drag = { kind: 'pinch', ...pinchState() }; return; }
   downAt = { x, y, t: Date.now(), button: e.button, moved: false };
   const gz = e.target.closest && e.target.closest('.gz');
-  if (gz && S.sel) {
+  if (gz && S.sel && settled()) {
     const item = ovItems.find(i => i.g === gz);
     if (item) {
       const l = S.sel;
@@ -1687,7 +1743,7 @@ wrap.addEventListener('pointerdown', e => {
   if (e.button === 1 || e.button === 2 || (e.button === 0 && e.shiftKey)) { drag = { kind: 'pan', x0: x, y0: y, t0: cam.t.slice() }; return; }
   if (S.tool === 'select' && e.button === 0) {
     const h = pick(x, y);
-    if (h && h.leaf && S.sel && h.leaf.uid === S.sel.uid) {
+    if (h && h.leaf && S.sel && h.leaf.uid === S.sel.uid && settled()) {
       // drag the selected element on the plane facing the camera most
       const A = leafAnchor(S.sel);
       const vd = K.vec.norm(K.vec.sub(cam.t, camEye()));
@@ -1848,15 +1904,17 @@ const ARGS = {
 };
 function commitEdit(ed, msg) {
   if (!ed) return toast('Das geht hier nicht automatisch – bitte im Skript ändern');
+  const edits = rebaseEdits(ed.edits, S.res.src, ta.value);
+  if (!edits) return toast('Einen Moment, das Modell wird noch berechnet');
   if (ed.note) toast(ed.note); else if (msg) toast(msg);
-  applyEdits(ed.edits, { now: true });
+  applyEdits(edits, { now: true });
 }
 function renderInspector() {
   const r = S.res;
   const sSel = $('#sSel'), sPart = $('#sPart'), sP = $('#sParams'), sDoc = $('#sDoc');
   if (!r) return;
   const focusId = document.activeElement && document.activeElement.closest('#insp') ? document.activeElement.id : null;
-  if (focusId && S.inspLock) return;
+  if (S.inspLock) return; // a slider is being dragged
   // selection
   sSel.innerHTML = '';
   const l = S.sel;
@@ -2006,18 +2064,21 @@ function renderInspectorRest(r, l, sPart, sP, sDoc, focusId) {
     box.append(el('div', { class: 'pl' }, el('span', null, p.label || p.name), el('span', null, p.name + (p.value && p.value.code ? ' ' + p.value.code : ''))));
     const editable = p.node.k === 'num' || (p.node.k === 'call' && p.node.args[0] && p.node.args[0].v.k === 'num');
     const target = p.node.k === 'num' ? p.node : p.node.k === 'call' ? p.node.args[0].v : null;
-    const setVal = (nv, live) => {
+    const setVal = nv => {
       if (!target) return;
       const ed = K.numericEdit(S.res, target, nv - (target.v), target.v);
-      if (live) liveEdit(S.src, ed.edits); else applyEdits(ed.edits, { now: true });
+      commitEdit(ed);
     };
     const rng = p.range || [Math.min(v, 0), Math.max(v * 2, 1)];
     const slider = el('input', { type: 'range', min: rng[0], max: rng[1], step: (rng[1] - rng[0]) > 50 ? 1 : 0.1, value: v, disabled: editable ? null : '' });
     const nin = el('input', { type: 'number', step: 'any', value: fmt(v, 3), disabled: editable ? null : '' });
     let sliding = false, base = null;
-    slider.oninput = () => { if (!sliding) { sliding = true; base = S.src; S.inspLock = true; } const ed = K.numericEdit(S.res, target, +slider.value - target.v, target.v); liveEdit(S.src, ed.edits); nin.value = slider.value; };
-    slider.onchange = () => { sliding = false; S.inspLock = false; hPush(ta.value, [ta.selectionStart, ta.selectionEnd], false); scheduleEval(0); };
-    nin.onchange = () => { if (isFinite(+nin.value)) setVal(+nin.value, false); };
+    slider.oninput = () => {
+      if (!sliding) { if (ta.value !== r.src) { slider.value = v; return; } sliding = true; base = r.src; S.inspLock = true; }
+      liveEdit(base, K.numericEdit(r, target, +slider.value - target.v, target.v).edits); nin.value = slider.value;
+    };
+    slider.onchange = () => { if (!sliding) return; sliding = false; S.inspLock = false; hPush(ta.value, [ta.selectionStart, ta.selectionEnd], false); scheduleEval(0); };
+    nin.onchange = () => { if (isFinite(+nin.value)) setVal(+nin.value); };
     box.append(slider, nin);
     sP.append(box);
   }
@@ -2059,48 +2120,15 @@ function deleteSel() {
 let drawTimer = 0, lastDrawing = null, paperZoom = 1;
 function scheduleDrawing() { clearTimeout(drawTimer); drawTimer = setTimeout(renderDrawing, 250); }
 function drawOpts() { return { sheet: $('#dSheet').value, scale: $('#dScale').value, hidden: $('#dHidden').checked, iso: $('#dIso').checked, dims: $('#dDims').checked }; }
-// ── drawing computation: hidden-line removal runs in a worker (own OCCT instance), results are cached
+// ── drawing computation: hidden-line removal runs in its own worker, results are cached
 const HLR_CACHE = new Map();
-const OCCW = { ready: null, seq: 0, pending: new Map(), failed: false };
-function occWorker() {
-  if (OCCW.ready) return OCCW.ready;
-  OCCW.ready = new Promise((resolve, reject) => {
-    const info = window.__pw3dOcc;
-    if (!info || typeof Worker === 'undefined') return reject(new Error('kein Worker'));
-    let w;
-    try { w = new Worker(new URL('occ-worker.js', location.href), { type: 'module' }); } catch (e) { return reject(e); }
-    const to = setTimeout(() => reject(new Error('Worker antwortet nicht')), 60000);
-    w.onerror = e => { clearTimeout(to); reject(new Error(e.message || 'Worker-Fehler')); };
-    w.onmessage = ev => {
-      const m = ev.data;
-      if (m.type === 'ready') { clearTimeout(to); resolve(w); return; }
-      if (m.type === 'error' && m.id == null) { clearTimeout(to); reject(new Error(m.msg)); return; }
-      const p = OCCW.pending.get(m.id); if (!p) return;
-      OCCW.pending.delete(m.id);
-      if (m.type === 'error') p.reject(new Error(m.msg)); else p.resolve(m.results);
-    };
-    w.postMessage({ type: 'init', occUrl: info.occUrl, kernelUrl: new URL('kernel.js', location.href).href, module: info.module });
-  });
-  OCCW.ready.catch(() => { OCCW.failed = true; });
-  return OCCW.ready;
-}
 async function computeHLR(shape, views) {
-  if (!OCCW.failed) {
-    try {
-      const w = await occWorker();
-      const bin = K.shapeToBin(shape);
-      const id = ++OCCW.seq;
-      return await new Promise((resolve, reject) => { OCCW.pending.set(id, { resolve, reject }); w.postMessage({ type: 'hlr', id, bin, views }, [bin.buffer]); });
-    } catch (e) { if (!OCCW.failed) throw e; }
-  }
-  // fallback (no worker available): compute here, one view per task so the page can repaint in between
-  const out = [];
-  for (const v of views) { await new Promise(r => setTimeout(r, 0)); out.push(K.hlr(shape, v.d, v.up, v.hidden)); }
-  return out;
+  const bin = await geo.call('bin', { key: shape.part, cut: shape.cut });
+  return (await hlrCall())('hlr', { bin, views });
 }
 function drawingFor(r, idx, opts) {
   if (HLR_CACHE.size > 80) HLR_CACHE.clear();
-  return D.makeAsync(r, idx, opts, computeHLR, HLR_CACHE);
+  return D.makeAsync(r, idx, opts, computeHLR, HLR_CACHE, sectionOf);
 }
 let drawSeq = 0;
 async function renderDrawing() {
@@ -2212,7 +2240,7 @@ const ACTS = {
   xglb: () => { const r = needModel(); if (r) download(fileBase() + '.glb', IO.glb(r), 'model/gltf-binary'); },
   xpdf: async () => { const dw = await ensureDrawing(); if (dw) download(fileBase() + '.pdf', D.toPDF(dw, S.good.meta), 'application/pdf'); },
   xsvg: async () => { const dw = await ensureDrawing(); if (dw) download(fileBase() + '.svg', D.toSVG(dw), 'image/svg+xml'); },
-  xstep: () => { const r = needModel(); if (r) { try { download(fileBase() + '.step', K.toSTEP(r.parts), 'model/step'); } catch (e) { toast('STEP-Export fehlgeschlagen: ' + K.occMsg(e)); } } },
+  xstep: async () => { const r = needModel(); if (r) { try { download(fileBase() + '.step', await geo.call('step', { keys: r.parts.map(p => p.solid.key) }), 'model/step'); } catch (e) { toast('STEP-Export fehlgeschlagen: ' + e.message); } } },
   xdxf: async () => { const dw = await ensureDrawing(); if (dw) download(fileBase() + '.dxf', D.toDXF(dw), 'application/dxf'); },
   xdxf12: async () => { const dw = await ensureDrawing(); if (dw) download(fileBase() + '_R12.dxf', D.toDXF(dw, { version: 'R12' }), 'application/dxf'); },
 };
@@ -2413,7 +2441,9 @@ window.PW3D = {
 };
 
 // ───────────────────────────── start ─────────────────────────────
-async function start() {
+// run: function that answers service requests; hlr: () → Promise of such a function for drawings
+async function start(run, hlr) {
+  geo = window.PW3D_SERVICE.createClient(run); hlrCall = hlr;
   buildTools(); setTool('select');
   let src = null;
   const m = /[#&]s=([A-Za-z0-9_-]+)/.exec(location.hash);
@@ -2426,38 +2456,55 @@ async function start() {
   loadSource(src);
   if (EMBEDDED) window.parent.postMessage({ type: 'pw3d:ready' }, location.origin);
   if (!ls.get('pw3d.seenHint', null) && !VIEWER) { ls.set('pw3d.seenHint', '1'); setTimeout(() => toast('Tipp: Element anklicken und an den Pfeilen ziehen – das Skript ändert sich mit.'), 800); }
-  if (params.has('debug')) window.__pw3d = { S, cam, select, pick, proj, kern, renderDrawing, setTab, edgeAt };
+  if (params.has('debug')) window.__pw3d = { S, cam, select, pick, proj, geo, renderDrawing, setTab, edgeAt };
 }
 window.__pw3dStart = start;
 window.__pw3dFail = msg => { $('#hint').textContent = msg; toast(msg); };
 })();
 </script>
 <script type="module">
-// Exact geometry kernel (OpenCascade, LGPL-2.1 – see lib/NOTICE.md). Self-hosted, loaded once, then cached.
-const OCCT_FILE = 'lib/occt-b4c23dd256';
+// Exact geometry kernel (OpenCascade) and sketch solver (planegcs), both LGPL, see lib/NOTICE.md.
+// Self-hosted, loaded once, then cached. They run in workers; the page itself only shows the results.
+const OCCT_FILE = 'lib/occt-b4c23dd256', GCS_FILE = 'lib/planegcs-af9d1874fc';
 const hint = document.getElementById('hint');
 const say = t => { hint.textContent = t; };
+const url = f => new URL(f, location.href).href;
+async function load(file, progress) {
+  const res = await fetch(file);
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  if (!progress || !res.body || !res.body.getReader) return new Uint8Array(await res.arrayBuffer());
+  const total = +res.headers.get('content-length') || 0, rd = res.body.getReader(), chunks = []; let got = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; chunks.push(value); got += value.length; progress(got, total); }
+  const all = new Uint8Array(got); let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
+  return all;
+}
+const mb = n => (n / 1048576).toFixed(1) + ' MB';
 try {
   say('Geometriekern wird geladen …');
-  const res = await fetch(OCCT_FILE + '.wasm');
-  if (!res.ok) throw new Error('HTTP ' + res.status);
-  const total = +res.headers.get('content-length') || 0;
-  let wasmBinary;
-  if (res.body && res.body.getReader) {
-    const rd = res.body.getReader(), chunks = []; let got = 0;
-    for (;;) { const { done, value } = await rd.read(); if (done) break; chunks.push(value); got += value.length; say(`Geometriekern wird geladen … ${(got / 1048576).toFixed(1)} MB` + (total > got ? ` von ${(total / 1048576).toFixed(1)} MB` : '')); }
-    wasmBinary = new Uint8Array(got); let o = 0; for (const c of chunks) { wasmBinary.set(c, o); o += c.length; }
-  } else wasmBinary = new Uint8Array(await res.arrayBuffer());
+  const files = [load(OCCT_FILE + '.wasm', (got, total) => say('Geometriekern wird geladen … ' + mb(got) + (total > got ? ' von ' + mb(total) : ''))), load(GCS_FILE + '.wasm')];
+  const [occ, gcs] = await Promise.all((await Promise.all(files)).map(b => WebAssembly.compile(b)));
   say('Geometriekern wird gestartet …');
-  const mod = await import('./' + OCCT_FILE + '.js');
-  const oc = await mod.default({
-    wasmBinary, print() {}, printErr() {},
-    locateFile: f => f.endsWith('.wasm') ? new URL(OCCT_FILE + '.wasm', location.href).href : f,
-    instantiateWasm(imports, done) { WebAssembly.instantiate(wasmBinary, imports).then(r => { window.__pw3dOcc = { module: r.module, occUrl: new URL(OCCT_FILE + '.js', location.href).href }; done(r.instance, r.module); }); return {}; },
+  const libs = { occ: { url: url(OCCT_FILE + '.js'), module: occ }, gcs: { url: url(GCS_FILE + '.js'), module: gcs } };
+  const V = window.PW3D_SERVICE;
+  const startWorker = () => new Promise((resolve, reject) => {
+    const w = new Worker(url('geometry-worker.js'), { type: 'module' });
+    const stop = msg => { clearTimeout(timer); w.terminate(); reject(new Error(msg)); }, timer = setTimeout(() => stop('Worker antwortet nicht'), 60000);
+    w.onerror = e => stop(e.message || 'Worker-Fehler');
+    w.onmessage = ev => { if (ev.data.type === 'error') return stop(ev.data.msg); clearTimeout(timer); w.onmessage = w.onerror = null; resolve(V.workerCall(w)); };
+    w.postMessage({ type: 'init', occ: libs.occ, gcs: libs.gcs, base: url('./') });
   });
-  window.PW3D_K.setOCC(oc);
+  // without workers (blocked by the environment) the same service runs in the page
+  let local = null;
+  const inPage = () => local || (local = (async () => {
+    const run = async lib => (await import(lib.url)).default({ print() {}, printErr() {}, instantiateWasm(imports, done) { WebAssembly.instantiate(lib.module, imports).then(i => done(i, lib.module)); return {}; } });
+    window.PW3D_K.setOCC(await run(libs.occ)); window.PW3D_SKETCH.setSolver(await run(libs.gcs));
+    return V.localCall(V.createService());
+  })());
+  const call = await startWorker().catch(e => { console.warn('Worker nicht verfügbar:', e.message); return inPage(); });
+  let hlr = null;
+  const hlrCall = () => hlr || (hlr = local ? inPage() : startWorker().catch(inPage));
   say('');
-  await window.__pw3dStart();
+  await window.__pw3dStart(call, hlrCall);
 } catch (e) {
   window.__pw3dFail('Geometriekern konnte nicht geladen werden: ' + (e && e.message || e) + ' – Seite neu laden.');
 }

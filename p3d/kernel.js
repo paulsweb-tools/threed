@@ -8,8 +8,8 @@
 'use strict';
 
 const K = {};
-K.VERSION = '0.7.0';
-K.LANG_VERSION = '0.3';
+K.VERSION = '0.8.0';
+K.LANG_VERSION = '0.4';
 
 // ───────────────────────────── vector & matrix ─────────────────────────────
 const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -154,7 +154,7 @@ const KEYWORDS = new Set(['param', 'let', 'part', 'meta', 'fn', 'for', 'in', 'tr
 const UNITS = { mm: 1, cm: 10, m: 1000, in: 25.4, deg: 1 };
 const OPS3 = [];
 const OPS2 = ['..', '==', '!=', '<=', '>=', '&&', '||'];
-const OPS1 = '+-*/%^()[]{},.=<>!&|?:';
+const OPS1 = '+-*/%^()[]{},.=<>!&|?:;';
 
 function SyntaxErr(msg, s, e) { const er = new Error(msg); er.s = s; er.e = e; er.p3s = true; return er; }
 
@@ -201,21 +201,21 @@ function lex(src, errs) {
   }
   // drop newlines inside brackets and for line continuations
   const out = [];
-  let depth = 0;
+  const open = []; // open brackets; inside { } line ends separate the entries of a sketch
   const contAfter = new Set(['+', '-', '*', '/', '%', '^', '&', '|', '=', ',', '(', '[', '{', '?', ':', '..', '==', '!=', '<', '>', '<=', '>=', '&&', '||', '!', '.']);
   const contBefore = new Set(['.', '+', '-', '*', '/', '&', '|', '?', ':', ')', ']', '}', '..', '&&', '||']);
   for (let k = 0; k < toks.length; k++) {
     const t = toks[k];
-    if ('([{'.includes(t.t)) depth++;
-    if (')]}'.includes(t.t)) depth = Math.max(0, depth - 1);
+    if ('([{'.includes(t.t)) open.push(t.t);
+    if (')]}'.includes(t.t)) open.pop();
     if (t.t === 'nl') {
       // a statement keyword at the start of a line always begins a new statement (error recovery)
       let nk = k + 1;
       while (nk < toks.length && toks[nk].t === 'nl') nk++;
       // (not after an operator or comma: `- let x = …` / `(let x = …` is an inline binding)
       const pv = out.length ? out[out.length - 1] : null;
-      if (depth > 0 && nk < toks.length && ['part', 'param', 'let', 'meta', 'fn'].includes(toks[nk].t) && !(toks[nk].t === 'let' && pv && contAfter.has(pv.t))) depth = 0;
-      if (depth > 0) continue;
+      if (open.length && nk < toks.length && ['part', 'param', 'let', 'meta', 'fn'].includes(toks[nk].t) && !(toks[nk].t === 'let' && pv && contAfter.has(pv.t))) open.length = 0;
+      if (open.length && open[open.length - 1] !== '{') continue;
       const prev = out.length ? out[out.length - 1] : null;
       if (!prev || prev.t === 'nl') continue;
       if (contAfter.has(prev.t)) continue;
@@ -415,8 +415,31 @@ function parse(src) {
     }
     return a;
   }
+  // sketch { … }: points, lines, conditions and dimensions, one per line
+  function sketch() {
+    const t = next(), lb = expect('{'), body = [];
+    while (!at('}')) {
+      if (at('nl') || at(';')) { next(); continue; }
+      if (at('eof') || ['part', 'param', 'let', 'meta', 'fn'].includes(peek().t)) throw SyntaxErr('Die Skizze ist nicht geschlossen, „}“ fehlt', lb.s, lb.e);
+      const p0 = p;
+      try {
+        const a = peek();
+        if (a.t === 'id' && peek(1).t === '=') { next(); next(); const v = expr(); body.push({ k: 'skdef', name: a.v, nameS: a.s, nameE: a.e, v, s: a.s, e: v.e }); }
+        else { const v = expr(); body.push({ k: 'skrule', v, s: v.s, e: v.e }); }
+        if (!at('nl') && !at(';') && !at('}')) throw SyntaxErr('Zeilenende erwartet', peek().s, peek().e);
+      } catch (e) {
+        if (!e.p3s) throw e;
+        errors.push({ msg: e.message, s: e.s, e: e.e });
+        if (p === p0) next();
+        while (!at('eof') && !at('nl') && !at(';') && !at('}')) next();
+      }
+    }
+    const rb = next();
+    return { k: 'sketch', body, lb: lb.s, rb: rb.s, s: t.s, e: rb.e };
+  }
   function primary() {
     const t = peek();
+    if (t.t === 'id' && t.v === 'sketch' && peek(1).t === '{') return sketch();
     if (t.t === 'num') { next(); return { k: 'num', v: t.v, raw: t.raw, unit: t.unit, s: t.s, e: t.e }; }
     if (t.t === 'str') { next(); return { k: 'str', v: t.v, s: t.s, e: t.e }; }
     if (t.t === 'true' || t.t === 'false') { next(); return { k: 'bool', v: t.t === 'true', s: t.s, e: t.e }; }
@@ -462,7 +485,13 @@ function parse(src) {
     throw SyntaxErr(t.t === 'eof' ? 'Unerwartetes Ende' : `Unerwartetes „${src.slice(t.s, t.e) || t.t}“`, t.s, Math.max(t.e, t.s + 1));
   }
   const ast = program();
-  // parent links
+  linkAST(ast);
+  return ast;
+}
+K.parse = parse;
+// parent links (not enumerable, so they have to be made again when a tree was copied)
+K.linkAST = linkAST;
+function linkAST(ast) {
   (function link(node, parent) {
     if (!node || typeof node !== 'object') return;
     if (Array.isArray(node)) { node.forEach(x => link(x, parent)); return; }
@@ -473,7 +502,6 @@ function parse(src) {
   })(ast, null);
   return ast;
 }
-K.parse = parse;
 
 // ───────────────────────────── exact geometry (OpenCascade B-rep) ─────────────────────────────
 // Bodies are kept as exact boundary representations (planes, cylinders, cones, spheres, tori, B-splines;
@@ -520,22 +548,38 @@ function arcPoints2(s, n) {
   return pts;
 }
 class Profile {
-  constructor(contours) { // contours: arrays of segments; first = outer
+  // open: why a sketch encloses no area (then there are no contours)
+  constructor(contours, open) { // contours: arrays of segments; first = outer
+    this.open = open || null;
     this.exact = contours.map((segs, i) => {
       const pts = sampleSegs2(segs), a = signedArea2(pts);
       return (i === 0 ? a < 0 : a > 0) ? reverseSegs(segs) : segs;
     });
     this.contours = this.exact.map(sampleSegs2);
   }
-  bbox() { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of this.contours[0]) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); } return [x0, y0, x1, y1]; }
-  map(f) { return new Profile(this.exact.map(segs => segs.map(s => s.t === 'circle' ? { t: 'circle', c: f(s.c), r: s.r } : s.t === 'arc' ? { t: 'arc', a: f(s.a), m: f(s.m), b: f(s.b) } : { t: 'line', a: f(s.a), b: f(s.b) }))); }
+  bbox() { if (this.open) return [0, 0, 0, 0]; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of this.contours[0]) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); } return [x0, y0, x1, y1]; }
+  map(f) { if (this.open) return this; return new Profile(this.exact.map(segs => segs.map(s => s.t === 'circle' ? { t: 'circle', c: f(s.c), r: s.r } : s.t === 'arc' ? { t: 'arc', a: f(s.a), m: f(s.m), b: f(s.b) } : { t: 'line', a: f(s.a), b: f(s.b) }))); }
   key() { return JSON.stringify(this.exact).replace(/(\d\.\d{6})\d+/g, '$1'); }
-  area() { let a = signedArea2(this.contours[0]); for (const h of this.contours.slice(1)) a += signedArea2(h); return a; }
+  area() { if (this.open) return 0; let a = signedArea2(this.contours[0]); for (const h of this.contours.slice(1)) a += signedArea2(h); return a; }
   isCircle() { const e = this.exact; return e.length === 1 && e[0].length === 1 && e[0][0].t === 'circle' ? e[0][0] : null; }
 }
 function reverseSegs(segs) { return segs.slice().reverse().map(s => s.t === 'line' ? { t: 'line', a: s.b, b: s.a } : s.t === 'arc' ? { t: 'arc', a: s.b, m: s.m, b: s.a } : s); }
 const polySegs = pts => pts.map((p, i) => ({ t: 'line', a: p, b: pts[(i + 1) % pts.length] }));
 K.Profile = Profile;
+function inPoly(p, poly) { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; }
+// do the outlines (closed polygons) cross each other or themselves? Touching neighbours do not count
+function polysCross(polys) {
+  const E = [];
+  polys.forEach((P, k) => P.forEach((a, i) => { const b = P[(i + 1) % P.length]; E.push({ a, b, k, i, n: P.length, x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]) }); }));
+  E.sort((p, q) => p.x0 - q.x0);
+  const side = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  for (let i = 0; i < E.length; i++) for (let j = i + 1; j < E.length && E[j].x0 <= E[i].x1; j++) {
+    const p = E[i], q = E[j], gap = Math.abs(p.i - q.i);
+    if (p.k === q.k && (gap === 1 || gap === p.n - 1)) continue;
+    if (side(p.a, p.b, q.a) * side(p.a, p.b, q.b) < 0 && side(q.a, q.b, p.a) * side(q.a, q.b, p.b) < 0) return true;
+  }
+  return false;
+}
 
 // ── 3D paths: exact segments (line / 3-point arc / circle / spline) plus sampled points ──
 class Path3 {
@@ -910,8 +954,12 @@ K.Solid = Solid;
 K.Face = Face;
 K.Plane = Plane;
 K.Area = Area;
+// elements of a sketch while it is evaluated; numbers refer to the lists of the solver model (sketch.js)
+class SkPoint { constructor(i) { this.i = i; } }
+class SkEdge { constructor(kind, o) { this.kind = kind; Object.assign(this, o); } } // line a–b | arc c, a → b, radius r | circle c, r
+class SkDim { constructor(cons, what) { this.cons = cons; this.what = what; } } // dimension that waits for its value: cons(v) → constraint
 
-const typeName = v => v instanceof Solid ? 'Körper' : v instanceof Face ? 'Fläche' : v instanceof Plane ? 'Ebene' : v instanceof Area ? 'Bereich' : v instanceof Profile ? 'Querschnitt' : v instanceof Path3 ? 'Pfad' : v instanceof Thread ? 'Gewinde' : typeof v === 'number' || v instanceof Tol ? 'Zahl' : typeof v === 'string' ? 'Text' : Array.isArray(v) ? 'Liste' : typeof v === 'boolean' ? 'Wahrheitswert' : v instanceof Fn || v instanceof Builtin ? 'Funktion' : 'Wert';
+const typeName = v => v instanceof Solid ? 'Körper' : v instanceof Face ? 'Fläche' : v instanceof Plane ? 'Ebene' : v instanceof Area ? 'Bereich' : v instanceof Profile ? 'Querschnitt' : v instanceof SkPoint ? 'Punkt der Skizze' : v instanceof SkEdge ? { line: 'Linie', arc: 'Bogen', circle: 'Kreis' }[v.kind] + ' der Skizze' : v instanceof SkDim ? 'Maß' : v instanceof Path3 ? 'Pfad' : v instanceof Thread ? 'Gewinde' : typeof v === 'number' || v instanceof Tol ? 'Zahl' : typeof v === 'string' ? 'Text' : Array.isArray(v) ? 'Liste' : typeof v === 'boolean' ? 'Wahrheitswert' : v instanceof Fn || v instanceof Builtin ? 'Funktion' : 'Wert';
 
 const isNumLike = v => typeof v === 'number' || v instanceof Tol;
 const isPoint = v => Array.isArray(v) && v.length >= 2 && v.length <= 3 && v.every(isNumLike);
@@ -928,7 +976,12 @@ function planeFrame(p, n) {
 // ───────────────────────────── evaluator ─────────────────────────────
 function RunErr(msg, node) { const e = new Error(msg); e.s = node ? node.s : 0; e.e = node ? node.e : 0; e.p3s = true; return e; }
 
+const SKETCH = root.PW3D_SKETCH || (typeof require === 'function' ? require('./sketch.js') : null);
+const SKETCH_FNS = new Set(['line', 'arc', 'circle', 'fix', 'horizontal', 'vertical', 'parallel', 'perpendicular', 'equal', 'symmetric', 'on', 'tangent', 'round', 'distance', 'length', 'radius', 'diameter', 'angle']);
+K.SKETCH_FNS = SKETCH_FNS;
+
 function createKernel() {
+  const solved = new Map(); // solver results by model
   const cache = new Map();
   const cacheGet = k => { const v = cache.get(k); if (v) { cache.delete(k); cache.set(k, v); } return v; };
   const trash = [];
@@ -943,7 +996,7 @@ function createKernel() {
     opts = opts || {};
     const t0 = Date.now();
     if (!oc) throw new Error('Geometriekern (OpenCascade) ist nicht geladen');
-    const res = { src, ast: null, parts: [], meta: {}, metaNodes: {}, params: [], errors: [], warnings: [], leaves: [], time: 0, notes: [], values: new Map(), sections: [], details: [], checks: [] };
+    const res = { src, ast: null, parts: [], meta: {}, metaNodes: {}, params: [], errors: [], warnings: [], leaves: [], time: 0, notes: [], values: new Map(), sections: [], details: [], checks: [], sketches: [] };
     let ast;
     try { ast = parse(src); } catch (e) { res.errors.push({ msg: e.message, s: e.s || 0, e: e.e || 0 }); res.time = Date.now() - t0; return res; }
     res.ast = ast;
@@ -952,12 +1005,14 @@ function createKernel() {
     const global = new Map(Object.entries(builtins()));
     const ctx = { res, steps: 0 };
     const leafSeen = new Map();
+    const failed = new Set(); // names whose definition failed
 
     function tick(node) { if (++steps > 300000) throw RunErr('Abbruch: zu viele Rechenschritte (Endlosschleife?)', node); }
     function lookup(env, name, node) {
       for (let e = env; e; e = e.parent) if (e.vars.has(name)) return e.vars.get(name);
       if (global.has(name)) return global.get(name);
       if (/^M\d+$/.test(name) && METRIC[name]) return new Thread(name, METRIC[name]);
+      if (failed.has(name)) { const er = RunErr(`„${name}“ hat einen Fehler`, node); er.quiet = true; throw er; } // reported at its definition
       const cands = new Set(global.keys());
       for (let e = env; e; e = e.parent) for (const k of e.vars.keys()) cands.add(k);
       for (const k of Object.keys(METRIC)) cands.add(k);
@@ -1026,6 +1081,7 @@ function createKernel() {
           throw RunErr(`„.${node.name}“ gibt es für ${typeName(o)} nicht (Klammern vergessen?)`, node);
         }
         case 'call': return call(node, env);
+        case 'sketch': return evalSketch(node, env);
         default: throw RunErr('Unbekannter Ausdruck', node);
       }
     }
@@ -1037,6 +1093,7 @@ function createKernel() {
         if (op !== '-') throw RunErr('Querschnitte: nur „-“ (Aussparung) ist möglich, z. B. circle(30) - circle(26)', node);
         const [x0, y0, x1, y1] = a.bbox(), [u0, v0, u1, v1] = b.bbox();
         if (!(u0 > x0 && v0 > y0 && u1 < x1 && v1 < y1)) throw RunErr('Die Aussparung muss ganz innerhalb des Querschnitts liegen', node);
+        for (const x of [a, b]) if (x.open) throw RunErr(x.open, node);
         return new Profile(a.exact.concat([b.exact[0]]));
       }
       if (a instanceof Solid || b instanceof Solid) {
@@ -1136,6 +1193,10 @@ function createKernel() {
         }
         throw RunErr(`Methode „${name}“ gibt es für ${typeName(obj)} nicht`, node.fn);
       }
+      if (node.fn.k === 'id' && SKETCH_FNS.has(node.fn.name)) {
+        let e = env; while (e && !e.sketch) e = e.parent;
+        if (e) return sketchCall(e.sketch, node, env);
+      }
       const f = evalNode(node.fn, env);
       if (f instanceof Builtin) {
         const a = bindArgs(f.sig, node.args, env, node);
@@ -1156,6 +1217,259 @@ function createKernel() {
         return evalNode(f.body, e2);
       }
       throw RunErr(`${typeName(f)} ist keine Funktion`, node.fn);
+    }
+
+    // ── sketches
+    // The entries are evaluated in order; afterwards the solver places the points and the closed outline becomes a
+    // cross-section. ctx.model is the solver model, ctx.tags maps its rule numbers to the script.
+    function evalSketch(node, env) {
+      const ctx = { node, model: { points: [], radii: [], cons: [] }, tags: [null], names: [], edges: [], rounds: [], bad: 0 };
+      const e2 = { vars: new Map(), parent: env, iter: env.iter, depth: env.depth, sketch: ctx };
+      for (const st of node.body) {
+        try {
+          if (st.k === 'skdef') {
+            let v = evalNode(st.v, e2);
+            if (e2.vars.has(st.name)) throw RunErr(`„${st.name}“ gibt es in dieser Skizze schon`, { s: st.nameS, e: st.nameE });
+            if (Array.isArray(v) && v.length === 2 && v.every(isNumLike)) {
+              ctx.model.points.push({ x: +v[0], y: +v[1], fixed: false });
+              v = new SkPoint(ctx.model.points.length - 1);
+              ctx.names[v.i] = { name: st.name, stmt: st };
+            } else if (isPoint(v)) throw RunErr('Punkte einer Skizze haben zwei Koordinaten (x, y)', st.v);
+            else if (v instanceof SkEdge && !v.name) { v.name = st.name; v.stmt = st; }
+            else if (v instanceof SkDim) throw RunErr('Ein Maß braucht einen Wert, z. B. distance(A, B) == 40', st.v);
+            e2.vars.set(st.name, v);
+          } else sketchRule(ctx, st, e2);
+        } catch (e) {
+          if (!e.p3s) throw e;
+          ctx.bad++;
+          res.errors.push({ msg: e.message, s: e.s, e: e.e, fix: e.fix || null });
+        }
+      }
+      const { model } = ctx;
+      const info = { s: node.s, e: node.e, lb: node.lb, rb: node.rb, node, iter: env.iter || '', ok: false, dof: null, points: [], radii: [], edges: ctx.edges, rules: ctx.tags.slice(1), names: ctx.names, rounds: ctx.rounds, conflicts: [], open: null };
+      if (!res.sketches.some(x => x.s === node.s)) res.sketches.push(info);
+      let sol = null;
+      if (!ctx.bad) {
+        const key = JSON.stringify(model);
+        sol = solved.get(key);
+        if (!sol) { sol = SKETCH.solve(model); solved.set(key, sol); if (solved.size > 100) solved.delete(solved.keys().next().value); }
+      }
+      info.points = sol && sol.ok ? sol.points : model.points.map(p => [p.x, p.y]);
+      info.radii = sol && sol.ok ? sol.radii : model.radii;
+      const quiet = () => { const e = RunErr('Skizze fehlerhaft', node); e.quiet = true; return e; };
+      if (!sol) throw quiet();
+      info.dof = sol.dof; info.conflicts = sol.conflicts;
+      const line = n => { let k = 1; for (let i = 0; i < n.s; i++) if (src.charCodeAt(i) === 10) k++; return k; };
+      if (!sol.ok) {
+        const at = sol.conflicts.map(t => ctx.tags[t].node).sort((a, b) => a.s - b.s), last = at[at.length - 1];
+        if (at.length > 1) throw RunErr(`Diese Bedingungen widersprechen sich: ${at.map(n => `${src.slice(n.s, n.e).replace(/\s+/g, ' ')} (Zeile ${line(n)})`).join(', ')}`, last);
+        if (at.length) throw RunErr('Diese Bedingung lässt sich nicht erfüllen', last);
+        throw RunErr('Die Skizze ist mit diesen Maßen nicht lösbar', { s: node.s, e: node.lb + 1 });
+      }
+      info.ok = true;
+      for (const t of sol.redundant) { const n = ctx.tags[t].node; res.warnings.push({ msg: 'Diese Bedingung ist überflüssig, sie folgt schon aus den anderen', s: n.s, e: n.e }); }
+      const prof = sketchProfile(ctx, info);
+      info.open = prof.open;
+      const say = [sol.dof ? `${sol.dof} ${sol.dof === 1 ? 'Freiheitsgrad' : 'Freiheitsgrade'} offen` : 'vollständig bestimmt', prof.open].filter(Boolean);
+      res.notes.push({ s: node.s, e: node.lb + 1, text: 'Skizze: ' + say.join(' · ') });
+      return prof;
+    }
+    function sketchRule(ctx, st, env) {
+      let v = st.v; while (v.k === 'paren') v = v.a;
+      if (v.k === 'bin' && ['==', '!=', '<', '>', '<=', '>='].includes(v.op)) {
+        let a = evalNode(v.a, env), b = evalNode(v.b, env), bn = v.b;
+        if (b instanceof SkDim && !(a instanceof SkDim)) { [a, b] = [b, a]; bn = v.a; }
+        if (!(a instanceof SkDim)) throw RunErr('Links steht ein Maß: distance, length, radius, diameter oder angle', v.a);
+        if (v.op !== '==') throw RunErr('In einer Skizze legt == den Wert fest, z. B. distance(A, B) == 40', v);
+        const val = num(b, bn, 'Zahl');
+        addRule(ctx, v, a.what, a.refs, () => [].concat(a.cons(val, bn)), { value: val, valueNode: bn });
+        return;
+      }
+      if (evalNode(st.v, env) instanceof SkDim) throw RunErr('Ein Maß braucht einen Wert, z. B. distance(A, B) == 40', st.v);
+    }
+    // register the constraints of one line of the script under a common number
+    function addRule(ctx, node, what, refs, make, extra) {
+      const cons = make(), tag = ctx.tags.length;
+      for (const c of cons) { c.tag = tag; ctx.model.cons.push(c); }
+      ctx.tags.push(Object.assign({ what, refs, node, s: node.s, e: node.e }, extra));
+      return null;
+    }
+    function sketchCall(ctx, node, env) {
+      const name = node.fn.name, { model } = ctx;
+      const flags = name === 'line' || name === 'arc' || name === 'circle' ? ['aux'] : [];
+      const args = [], nodes = []; let aux = false;
+      for (const a of node.args) {
+        const v = evalNode(a.v, env);
+        if (a.name) { if (!flags.includes(a.name)) throw RunErr(`Unbekannter Parameter „${a.name}“` + (flags.length ? ` (möglich: ${flags.join(', ')})` : ''), a.v); aux = truthy(v); } else { args.push(v); nodes.push(a.v); }
+      }
+      const isP = v => v instanceof SkPoint, isE = v => v instanceof SkEdge, round = v => isE(v) && v.kind !== 'line';
+      const need = (ok, form) => { if (!ok) throw RunErr(`${name} erwartet ${form}`, node); };
+      const point = (v, n) => { if (!isP(v)) throw RunErr(isPoint(v) ? 'Punkte zuerst benennen, z. B. A = (0, 0)' : `Punkt der Skizze erwartet, gefunden: ${typeName(v)}`, n); return v.i; };
+      // a line, or a pair of points (A, B)
+      const isL = v => isE(v) && v.kind === 'line' || Array.isArray(v) && v.length === 2 && v.every(isP);
+      const pair = v => Array.isArray(v) ? [v[0].i, v[1].i] : [v.a, v.b];
+      const P = i => model.points[i], dist = (a, b) => Math.hypot(P(a).x - P(b).x, P(a).y - P(b).y);
+      const rule = (make, refs) => addRule(ctx, node, name, refs || args, make);
+      const dim = (what, cons) => Object.assign(new SkDim(cons, what), { refs: args });
+      const pos = (v, n) => { if (!(v > 0)) throw RunErr('Das Maß muss größer als 0 sein', n); return v; };
+      const edge = (kind, o) => { const e = new SkEdge(kind, Object.assign({ aux, node, s: node.s, e: node.e }, o)); ctx.edges.push(e); return e; };
+      switch (name) {
+        case 'line': {
+          need(args.length >= 2, 'mindestens zwei Punkte, z. B. line(A, B)');
+          const ids = args.map((v, i) => point(v, nodes[i])), out = [];
+          for (let i = 1; i < ids.length; i++) { if (ids[i] === ids[i - 1]) throw RunErr('Anfang und Ende sind derselbe Punkt', nodes[i]); out.push(edge('line', { a: ids[i - 1], b: ids[i], part: i - 1 })); }
+          return out.length === 1 ? out[0] : out;
+        }
+        case 'arc': {
+          need(args.length === 3, 'Mitte, Anfang und Ende, z. B. arc(M, A, B); der Bogen läuft gegen den Uhrzeigersinn');
+          const [c, a, b] = args.map((v, i) => point(v, nodes[i]));
+          if (c === a || c === b || a === b) throw RunErr('Mitte, Anfang und Ende müssen verschiedene Punkte sein', node);
+          model.radii.push((dist(c, a) + dist(c, b)) / 2 || 1);
+          const r = model.radii.length - 1;
+          for (const q of [a, b]) model.cons.push({ tag: 0, t: 'dist', a: c, b: q, r });
+          return edge('arc', { c, a, b, r });
+        }
+        case 'circle': {
+          need(args.length === 2, 'Mitte und Durchmesser, z. B. circle(M, 16)');
+          const c = point(args[0], nodes[0]);
+          model.radii.push(pos(num(args[1], nodes[1], 'Durchmesser'), nodes[1]) / 2);
+          return edge('circle', { c, r: model.radii.length - 1, dNode: nodes[1] });
+        }
+        case 'fix':
+          need(args.length, 'Punkte oder Linien, z. B. fix(A)');
+          for (const [i, v] of args.entries()) for (const q of isL(v) ? pair(v) : isE(v) ? [v.c, v.a, v.b].filter(x => x != null) : [point(v, nodes[i])]) P(q).fixed = true;
+          return addRule(ctx, node, name, args, () => []);
+        case 'horizontal': case 'vertical':
+          if (args.length && args.every(isL)) return rule(() => args.map(l => ({ t: name, a: pair(l)[0], b: pair(l)[1] })));
+          need(args.length >= 2, 'Linien oder mindestens zwei Punkte');
+          return rule(() => { const ids = args.map((v, i) => point(v, nodes[i])); return ids.slice(1).map((q, i) => ({ t: name, a: ids[i], b: q })); });
+        case 'parallel':
+          need(args.length >= 2 && args.every(isL), 'mindestens zwei Linien');
+          return rule(() => args.slice(1).map(l => ({ t: name, l: pair(args[0]), m: pair(l) })));
+        case 'perpendicular':
+          need(args.length === 2 && args.every(isL), 'zwei Linien');
+          return rule(() => [{ t: name, l: pair(args[0]), m: pair(args[1]) }]);
+        case 'equal':
+          need(args.length >= 2 && (args.every(isL) || args.every(round)), 'mindestens zwei Linien oder mindestens zwei Kreise oder Bögen');
+          return rule(() => args.slice(1).map(x => isL(x) ? { t: 'equalLength', l: pair(args[0]), m: pair(x) } : { t: 'equalRadius', r: args[0].r, q: x.r }));
+        case 'symmetric':
+          need(args.length === 3 && isP(args[0]) && isP(args[1]) && (isP(args[2]) || isL(args[2])), 'zwei Punkte und eine Linie oder einen Mittelpunkt, z. B. symmetric(A, B, achse)');
+          return rule(() => [isP(args[2]) ? { t: 'symPoint', a: args[0].i, b: args[1].i, p: args[2].i } : { t: 'symLine', a: args[0].i, b: args[1].i, l: pair(args[2]) }]);
+        case 'on':
+          need(args.length === 2 && isP(args[0]) && (isP(args[1]) || isL(args[1]) || round(args[1])), 'einen Punkt und eine Linie, einen Kreis, einen Bogen oder einen Punkt');
+          return rule(() => [isP(args[1]) ? { t: 'same', a: args[0].i, b: args[1].i } : round(args[1]) ? { t: 'dist', a: args[1].c, b: args[0].i, r: args[1].r } : { t: 'onLine', p: args[0].i, l: pair(args[1]) }]);
+        case 'tangent': {
+          need(args.length >= 2 && args.every(v => isL(v) || round(v)), 'mindestens zwei Linien, Bögen oder Kreise, z. B. tangent(linie, bogen)');
+          return rule(() => args.slice(1).map((y, i) => tangentCons(model, args[i], y, isL, pair, node)));
+        }
+        case 'round': {
+          need(args.length >= 2 && args.slice(0, -1).every(isP), 'Eckpunkte und einen Radius, z. B. round(A, B, 5)');
+          const r = pos(num(args[args.length - 1], nodes[nodes.length - 1], 'Radius'), nodes[nodes.length - 1]);
+          for (const v of args.slice(0, -1)) ctx.rounds.push({ i: v.i, r, node, rNode: nodes[nodes.length - 1] });
+          return null;
+        }
+        // ── dimensions
+        case 'distance': {
+          const ax = args[2];
+          if (args.length === 3) {
+            need(isP(args[0]) && isP(args[1]) && (ax === 'x' || ax === 'y'), 'zwei Punkte und die Richtung "x" oder "y"');
+            const [a, b] = [args[0].i, args[1].i], k = ax;
+            // the side on which the second point was drawn stays
+            return dim('distance ' + ax, v => ({ t: 'd' + k, a, b, v: P(b)[k] < P(a)[k] ? -v : v }));
+          }
+          need(args.length === 2, 'zwei Punkte, Punkt und Linie oder zwei parallele Linien');
+          const [a, b] = isP(args[0]) || !isP(args[1]) ? args : [args[1], args[0]];
+          if (isP(a) && isP(b)) return dim(name, (v, n) => ({ t: 'dist', a: a.i, b: b.i, v: pos(v, n) }));
+          need((isP(a) || isL(a)) && isL(b), 'zwei Punkte, Punkt und Linie oder zwei parallele Linien');
+          return dim(name, (v, n) => ({ t: 'lineDist', p: isP(a) ? a.i : pair(a)[0], l: pair(b), v: pos(v, n) }));
+        }
+        case 'length':
+          need(args.length === 1 && isL(args[0]), 'eine Linie');
+          return dim(name, (v, n) => ({ t: 'dist', a: pair(args[0])[0], b: pair(args[0])[1], v: pos(v, n) }));
+        case 'radius': case 'diameter':
+          need(args.length === 1 && round(args[0]), 'einen Kreis oder Bogen');
+          return dim(name, (v, n) => ({ t: 'radius', r: args[0].r, v: pos(v, n) / (name === 'radius' ? 1 : 2) }));
+        case 'angle': {
+          need((args.length === 1 || args.length === 2) && args.every(isL), 'zwei Linien, oder eine Linie für den Winkel zur X-Achse');
+          let l = pair(args[0]);
+          if (args.length === 1) return dim(name, v => ({ t: 'angleX', l, v: v * Math.PI / 180 }));
+          let m = pair(args[1]);
+          // measured at the common point; the side on which it was drawn stays
+          const c = l.find(q => m.includes(q));
+          if (c != null) { if (l[1] === c) l = [l[1], l[0]]; if (m[1] === c) m = [m[1], m[0]]; }
+          const d = ([a, b]) => [P(b).x - P(a).x, P(b).y - P(a).y], u = d(l), w = d(m), left = u[0] * w[1] - u[1] * w[0] >= 0;
+          return dim(name, (v, n) => { if (!(v > 0 && v < 180)) throw RunErr('Winkel zwischen 0 und 180 Grad', n); return { t: 'angle', l, m, v: (left ? v : -v) * Math.PI / 180 }; });
+        }
+      }
+    }
+    // tangent condition; at a common point it is an angle between line and radius, which the solver handles exactly
+    function tangentCons(model, x, y, isL, pair, node) {
+      if (isL(x) && isL(y)) throw RunErr('Zwei Linien können sich nicht tangential berühren – parallel oder on verwenden', node);
+      if (isL(y)) [x, y] = [y, x];
+      const ends = e => [e.a, e.b].filter(q => q != null);
+      if (isL(x)) {
+        const l = pair(x), c = ends(y).find(q => l.includes(q));
+        return c != null ? { t: 'perpendicular', l, m: [c, y.c] } : { t: 'lineDist', p: y.c, l, r: y.r };
+      }
+      const c = ends(x).find(q => ends(y).includes(q));
+      if (c != null) return { t: 'onLine', p: c, l: [x.c, y.c] };
+      const P = i => model.points[i], d = Math.hypot(P(x.c).x - P(y.c).x, P(x.c).y - P(y.c).y);
+      return { t: 'touch', a: x.c, b: y.c, r: x.r, q: y.r, inside: d < Math.max(model.radii[x.r], model.radii[y.r]) };
+    }
+    // closed outline(s) → cross-section; what is missing is described in Profile.open
+    function sketchProfile(ctx, info) {
+      const P = info.points, label = i => ctx.names[i] ? `„${ctx.names[i].name}“` : `Punkt ${i + 1}`;
+      const none = msg => new Profile([], msg);
+      const E = ctx.edges.filter(e => !e.aux), loops = [];
+      if (!E.length) return none('Die Skizze hat noch keine Kontur');
+      const at = new Map();
+      for (const e of E) if (e.kind === 'circle') loops.push([{ t: 'circle', c: P[e.c], r: info.radii[e.r] }]);
+      else for (const q of [e.a, e.b]) at.set(q, (at.get(q) || []).concat([e]));
+      for (const [q, list] of at) if (list.length !== 2) return none(list.length < 2 ? `Die Kontur ist bei ${label(q)} offen` : `Bei ${label(q)} treffen sich mehr als zwei Linien – Hilfslinien mit aux=true kennzeichnen`);
+      const seg = (e, from) => {
+        const a = P[from], b = P[e.a === from ? e.b : e.a];
+        if (e.kind === 'line') return { t: 'line', a, b };
+        const c = P[e.c], r = info.radii[e.r], a0 = Math.atan2(P[e.a][1] - c[1], P[e.a][0] - c[0]); let a1 = Math.atan2(P[e.b][1] - c[1], P[e.b][0] - c[0]);
+        while (a1 <= a0 + 1e-9) a1 += 2 * Math.PI;
+        const t = (a0 + a1) / 2;
+        return { t: 'arc', a, m: [c[0] + r * Math.cos(t), c[1] + r * Math.sin(t)], b };
+      };
+      const used = new Set(), loopOf = new Map();
+      for (const e0 of E) {
+        if (e0.kind === 'circle' || used.has(e0)) continue;
+        const loop = [], corners = [];
+        let e = e0, q = e0.a;
+        do { used.add(e); corners.push(q); loop.push(seg(e, q)); q = e.a === q ? e.b : e.a; e = at.get(q).find(x => x !== e) || e; } while (!used.has(e));
+        if (q !== e0.a) return none('Die Kontur ist nicht geschlossen');
+        loopOf.set(loop, corners); loops.push(loop);
+      }
+      for (const loop of loops) for (const s of loop) if (s.t !== 'circle' && Math.hypot(s.a[0] - s.b[0], s.a[1] - s.b[1]) < 1e-6) return none('Eine Linie der Kontur hat die Länge 0');
+      // rounded corners: shorten both lines, put an arc between them
+      for (const rd of ctx.rounds) {
+        const loop = [...loopOf.keys()].find(l => loopOf.get(l).includes(rd.i));
+        if (!loop) throw RunErr(`${label(rd.i)} ist keine Ecke der Kontur`, rd.node);
+        const V = P[rd.i], near = p => Math.hypot(p[0] - V[0], p[1] - V[1]) < 1e-9, i = loop.findIndex(s => near(s.a)), j = loop.findIndex(s => near(s.b));
+        if (i < 0 || j < 0) throw RunErr(`${label(rd.i)} ist schon gerundet`, rd.node);
+        const out = loop[i], inn = loop[j];
+        if (out.t !== 'line' || inn.t !== 'line') throw RunErr('round geht nur an Ecken zwischen zwei Linien', rd.node);
+        const u = norm([inn.a[0] - V[0], inn.a[1] - V[1], 0]), w = norm([out.b[0] - V[0], out.b[1] - V[1], 0]), half = Math.acos(Math.max(-1, Math.min(1, dot(u, w)))) / 2;
+        if (Math.PI / 2 - half < 1e-6) continue; // straight on
+        const cut = rd.r / Math.tan(half), room = Math.min(Math.hypot(inn.a[0] - V[0], inn.a[1] - V[1]), Math.hypot(out.b[0] - V[0], out.b[1] - V[1]));
+        if (cut > room - 1e-6) throw RunErr(`Radius ${K.formatNum(rd.r, 2)} ist zu groß für die Ecke ${label(rd.i)}`, rd.rNode);
+        const m = norm(add(u, w)), k = rd.r / Math.sin(half) - rd.r, S = [V[0] + u[0] * cut, V[1] + u[1] * cut], T = [V[0] + w[0] * cut, V[1] + w[1] * cut];
+        inn.b = S; out.a = T;
+        loop.splice(j + 1, 0, { t: 'arc', a: S, m: [V[0] + m[0] * k, V[1] + m[1] * k], b: T, round: rd.i });
+      }
+      info.loops = loops;
+      // the largest outline is the outer one, the others are holes in it
+      const poly = loops.map(sampleSegs2), order = loops.map((_, i) => i).sort((a, b) => Math.abs(signedArea2(poly[b])) - Math.abs(signedArea2(poly[a])));
+      if (polysCross(poly)) return none('Die Kontur überschneidet sich');
+      if (Math.abs(signedArea2(poly[order[0]])) < 1e-9) return none('Die Kontur schließt keine Fläche ein');
+      for (const i of order.slice(1)) {
+        if (!inPoly(poly[i][0], poly[order[0]])) return none('Die Skizze hat mehrere getrennte Konturen – je Kontur eine eigene Skizze anlegen');
+        if (order.slice(1).some(j => j !== i && inPoly(poly[i][0], poly[j]))) return none('Eine Aussparung liegt in einer anderen Aussparung');
+      }
+      return new Profile(order.map(i => loops[i]));
     }
 
     // ── solids
@@ -1529,7 +1843,7 @@ function createKernel() {
         throw RunErr('Punkte als Tupel angeben: entweder jeder Punkt ein Argument – (0, 0), (10, 0), … – oder alle in einer Liste', node);
       };
       const toProfile = (v, node, what) => {
-        if (v instanceof Profile) return v;
+        if (v instanceof Profile) { if (v.open) throw RunErr(v.open, node); return v; }
         if (Array.isArray(v) && v.length >= 3 && v.every(p => Array.isArray(p) && p.length >= 2)) {
           const pts = v.map(p => [num(p[0], node), num(p[1], node)]);
           if (Math.abs(signedArea2(pts)) < 1e-9) throw RunErr('Die Punkte schließen keine Fläche ein', node);
@@ -1546,8 +1860,23 @@ function createKernel() {
         }
         throw RunErr('Pfad erwartet: path((x, y, z), …, r=…), arc(), helix() oder Punkte', node);
       };
-      def('extrude', ['points', 'h', 'taper'], (a, node) => {
+      def('extrude', ['points', 'h', 'taper', 'to'], (a, node) => {
         const prof = toProfile(a.points, node, 'Querschnitt');
+        if (a.to != null) {
+          if (a.h != null || a.taper != null) throw RunErr('Entweder h (mit taper) oder to angeben', node);
+          if (!(a.to instanceof Face)) throw RunErr(`to braucht eine Fläche, z. B. k.face(">Z"), gefunden: ${typeName(a.to)}`, a.$nodes.to.v);
+          const n = a.to.normal, p = a.to.center;
+          if (Math.abs(n[2]) < 0.05) throw RunErr('Die Fläche steht senkrecht, eine Extrusion in Z trifft sie nicht', a.$nodes.to.v);
+          const zs = prof.contours[0].map(q => p[2] + ((p[0] - q[0]) * n[0] + (p[1] - q[1]) * n[1]) / n[2]), z0 = Math.min(...zs), z1 = Math.max(...zs);
+          if (z0 < 1e-9 && z1 > -1e-9) throw RunErr('Die Fläche schneidet oder berührt den Querschnitt bei z = 0', a.$nodes.to.v);
+          return primSolid('extrude', { points: prof, to: a.to.frame.map(v => K.formatNum(v, 9)).join(), $env: a.$env, $nodes: a.$nodes }, node, () => {
+            if (z1 - z0 < 1e-9) return G.prism(prof, z1);
+            // sloped face: longer prism, cut off by a large box above the face
+            const up = z0 > 0, s = G.prism(prof, up ? z1 + 1 : z0 - 1), R = 4 * (Math.abs(z1) + Math.abs(z0) + Math.hypot(...prof.bbox()) + len(p) + 1);
+            const box = G.box(R, R, R, true), cut = G.transform(box, M4.mul(planeFrame(p, mulS(n, Math.sign(n[2]) * (up ? 1 : -1))), M4.translate(0, 0, R / 2)));
+            try { return G.bool('diff', s, cut); } finally { del(s, box, cut); }
+          }, { profile: prof });
+        }
         const h = num(a.h, node), taper = a.taper == null ? 0 : num(a.taper, node);
         if (!(h > 0)) throw RunErr('Höhe muss größer als 0 sein', node);
         if (Math.abs(taper) >= 80) throw RunErr('taper: Winkel zwischen -80 und 80 Grad', node);
@@ -1665,7 +1994,16 @@ function createKernel() {
       }, 'Austragung');
       def('revolve', ['...'], (a, node) => {
         let pts = pointsArg(a, node, ['fn']);
-        if (pts instanceof Profile) pts = pts.contours[0];
+        if (pts instanceof Profile) {
+          const prof = toProfile(pts, node);
+          if (prof.contours.some(c => c.some(p => p[0] < -1e-6))) throw RunErr('Der Querschnitt liegt links der Drehachse (x < 0)', node);
+          const Z = prof.contours[0].map(p => p[1]);
+          return primSolid('revolve', { points: prof, $env: a.$env, $nodes: a.$nodes }, node, () => {
+            let s = G.revolveSegs(prof.exact[0]);
+            for (const hole of prof.exact.slice(1)) { const h = G.revolveSegs(hole), q = G.bool('diff', s, h); del(s, h); s = q; }
+            return s;
+          }, { feature: { type: 'axis', z0: Math.min(...Z), z1: Math.max(...Z) } });
+        }
         if (!Array.isArray(pts) || pts.length < 3) throw RunErr('Mindestens 3 Punkte (r, z)', node);
         pts = pts.map(p => [Math.max(0, num(p[0], node)), num(p[1], node)]);
         let z0 = Infinity, z1 = -Infinity; for (const p of pts) { z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); }
@@ -1838,7 +2176,9 @@ function createKernel() {
     const paramDefs = new Map();
     let partNo = 0;
     for (const st of ast.body) {
+      if (opts.sketchOnly != null && res.sketches.some(x => x.s === opts.sketchOnly)) break; // fast answer while a sketch is dragged
       try {
+        if (opts.sketchOnly != null && st.k !== 'param' && st.k !== 'let' && st.k !== 'fn' && !(st.s <= opts.sketchOnly && st.e > opts.sketchOnly)) continue;
         if (st.k === 'param') {
           let v = evalNode(st.v, env);
           let range = null;
@@ -1885,6 +2225,8 @@ function createKernel() {
           res.parts.push({ name: st.k === 'part' ? st.name : (v.attrs.name || `Teil ${partNo}`), stmt: st, solid: v, attrs: v.attrs });
         }
       } catch (e) {
+        if (st.k === 'let' || st.k === 'param') failed.add(st.name);
+        if (e.quiet) continue; // already reported
         if (!e.p3s) { e.s = st.s; e.e = st.e; }
         res.errors.push({ msg: e.message, s: e.s, e: e.e, fix: e.fix || null });
       }
@@ -1954,7 +2296,9 @@ function createKernel() {
     res.time = Date.now() - t0;
     return res;
   }
-  return { run, cache, clearCache: () => { for (const v of cache.values()) trash.push(v); cache.clear(); for (const v of meshCache.values()) trash.push({ shape: v.shape }); meshCache.clear(); } };
+  // part for later questions (section, export): { solid: { key }, shape, props }
+  const partByKey = key => { const c = meshCache.get(key); return c ? { solid: { key }, shape: c.shape, props: c.props } : null; };
+  return { run, partByKey, cache, clearCache: () => { for (const v of cache.values()) trash.push(v); cache.clear(); for (const v of meshCache.values()) trash.push({ shape: v.shape }); meshCache.clear(); } };
 }
 
 function closestName(name, cands) {
@@ -1964,6 +2308,8 @@ function closestName(name, cands) {
   return bd <= Math.max(1, Math.floor(name.length / 3)) ? best : null;
 }
 function show(v) {
+  if (v instanceof SkPoint || v instanceof SkEdge) return typeName(v);
+  if (v instanceof Profile && v.open) return `Skizze (${v.open})`;
   if (v instanceof Profile) return `Querschnitt (${v.contours.length > 1 ? v.contours.length - 1 + ' Aussparung(en), ' : ''}Fläche ${K.formatNum(v.area(), 2)} mm²)`;
   if (v instanceof Path3) return `Pfad (${v.pts.length} Punkte, Länge ${K.formatNum(v.length(), 2)} mm${v.closed ? ', geschlossen' : ''})`;
   if (v instanceof Face) return `Fläche (Mitte ${show(v.center)}, Normale ${show(v.normal)})`;
@@ -2588,6 +2934,35 @@ K.KEYWORD_DOCS = {
 
 K.createKernel = createKernel;
 K.show = show;
+// ── values as plain data, to send them to another thread. Bodies are reduced to their key
+K.packValue = function pack(v) {
+  if (v == null || typeof v !== 'object') return v;
+  if (Array.isArray(v)) return v.map(pack);
+  if (v instanceof Solid) return { $: 'Solid', key: v.key };
+  if (v instanceof Fn || v instanceof Builtin) return { $: 'Fn', name: v.name };
+  if (v instanceof Tol) return { $: 'Tol', v: v.v, code: v.code, lo: v.lo, hi: v.hi };
+  if (v instanceof Thread) return { $: 'Thread', name: v.name };
+  if (v instanceof Profile) return { $: 'Profile', exact: v.exact, open: v.open };
+  for (const [name, C] of PLAIN) if (v instanceof C) return Object.assign({ $: name }, v);
+  const o = {}; for (const k in v) o[k] = pack(v[k]);
+  return o;
+};
+K.unpackValue = function unpack(v) {
+  if (v == null || typeof v !== 'object') return v;
+  if (Array.isArray(v)) return v.map(unpack);
+  switch (v.$) {
+    case 'Solid': return new Solid(null, [], v.key);
+    case 'Fn': return new Fn(v.name, [], null, null);
+    case 'Tol': return new Tol(v.v, v.code, v);
+    case 'Thread': return new Thread(v.name, METRIC[v.name]);
+    case 'Profile': return new Profile(v.exact, v.open);
+  }
+  const o = {}; for (const k in v) if (k !== '$') o[k] = unpack(v[k]);
+  const C = PLAIN.find(x => x[0] === v.$);
+  return C ? Object.assign(Object.create(C[1].prototype), o) : o;
+};
+const PLAIN = [['Face', Face], ['Plane', Plane], ['Area', Area], ['Path3', Path3], ['SkPoint', SkPoint], ['SkEdge', SkEdge]];
+K.SkPoint = SkPoint; K.SkEdge = SkEdge;
 
 root.PW3D_K = K;
 if (typeof module !== 'undefined' && module.exports) module.exports = K;

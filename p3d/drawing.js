@@ -355,7 +355,7 @@ function hatchLines(segs, step) {
 }
 const viewAgainst = n => ({ d: K.vec.mulS(n, -1).map(v => v + 0), up: Math.abs(n[2]) > 1 - 1e-9 ? [0, 1, 0] : [0, 0, 1] });
 function sectionView(part, sec, opts) {
-  const cut = K.sectionPart(part, sec.value);
+  const cut = (opts.cut || K.sectionPart)(part, sec.value);
   if (!cut) return null;
   const V = projectView(cut, viewAgainst(sec.value.n), { hidden: false, hlr: opts.hlr, shapeKey: cut.key });
   const uv = p => [dot(p, V.B.r), dot(p, V.B.u)];
@@ -466,10 +466,15 @@ function packColumns(items, height, gap) {
 // and caches results per body and view: compute(shape, [{d, up, hidden}]) → Promise<[hlr result]>.
 const EMPTY_HLR = { vis: [], hid: [] };
 const hlrKey = (sk, d, up, hidden) => sk + '|' + d.map(x => x.toFixed(6)).join(',') + '|' + up.map(x => x.toFixed(6)).join(',') + '|' + (hidden ? 1 : 0);
-D.makeAsync = async function (res, partIdx, opts, compute, cache) {
+// section(part, plane) → Promise of the cut part, if the shapes are not available here either.
+D.makeAsync = async function (res, partIdx, opts, compute, cache, section) {
   cache = cache || new Map();
   const part = res.parts[partIdx];
   if (!part) return null;
+  if (section) {
+    const cuts = new Map(await Promise.all((res.sections || []).map(async s => [s.value, await section(part, s.value)])));
+    opts = Object.assign({}, opts, { cut: (p, plane) => cuts.get(plane) });
+  }
   const sk = part.solid ? part.solid.key : 'p' + partIdx;
   for (let round = 0; round < 4; round++) {
     const missing = new Map();
