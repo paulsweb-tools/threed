@@ -31,7 +31,7 @@ function basis(v) {
 // ───────────────────── hidden line removal (exact, OpenCascade HLR) ─────────────────────
 function projectView(part, view, opts) {
   const B = basis(view);
-  const h = (opts.hlr || K.hlr)(part.shape, view.d, view.up, !!opts.hidden);
+  const h = (opts.hlr || K.hlr)(part.shape, view.d, view.up, !!opts.hidden, opts.shapeKey);
   for (const k of ['visArcs', 'hidArcs', 'visCurves', 'hidCurves', 'visEllipses', 'hidEllipses', 'visSplines', 'hidSplines']) h[k] = h[k] || [];
   let umin = Infinity, umax = -Infinity, vmin = Infinity, vmax = -Infinity;
   for (const g of h.vis.concat(...h.visArcs.map(a => arcSegs(a, 72)), ...h.visCurves.map(polySegs), ...h.visEllipses.map(e => polySegs(ellSample(e, 72))), ...h.visSplines.map(c => polySegs(splSample(c, 64))))) { umin = Math.min(umin, g[0], g[2]); umax = Math.max(umax, g[0], g[2]); vmin = Math.min(vmin, g[1], g[3]); vmax = Math.max(vmax, g[1], g[3]); }
@@ -338,6 +338,129 @@ function titleBlock(S, W, meta, info) {
   return { x0, y0, w, h: h + 9 };
 }
 
+// ───────────────────── sections (ISO 128-3) and details ─────────────────────
+// parallel lines at 45° inside closed boundaries (even-odd); segs and result in the same 2D coordinates
+function hatchLines(segs, step) {
+  const q = Math.SQRT1_2, R = segs.map(g => [(g[0] + g[1]) * q, (g[1] - g[0]) * q, (g[2] + g[3]) * q, (g[3] - g[2]) * q]); // rotated by −45°
+  let lo = Infinity, hi = -Infinity;
+  for (const g of R) { lo = Math.min(lo, g[1], g[3]); hi = Math.max(hi, g[1], g[3]); }
+  const out = [];
+  for (let k = Math.ceil(lo / step); k * step < hi; k++) {
+    const y = k * step + step * 1e-6, xs = [];
+    for (const g of R) if ((g[1] > y) !== (g[3] > y)) xs.push(g[0] + (g[2] - g[0]) * (y - g[1]) / (g[3] - g[1]));
+    xs.sort((a, b) => a - b);
+    for (let i = 0; i + 1 < xs.length; i += 2) if (xs[i + 1] - xs[i] > step * 1e-3) out.push([(xs[i] - y) * q, (xs[i] + y) * q, (xs[i + 1] - y) * q, (xs[i + 1] + y) * q]);
+  }
+  return out;
+}
+const viewAgainst = n => ({ d: K.vec.mulS(n, -1).map(v => v + 0), up: Math.abs(n[2]) > 1 - 1e-9 ? [0, 1, 0] : [0, 0, 1] });
+function sectionView(part, sec, opts) {
+  const cut = K.sectionPart(part, sec.value);
+  if (!cut) return null;
+  const V = projectView(cut, viewAgainst(sec.value.n), { hidden: false, hlr: opts.hlr, shapeKey: cut.key });
+  const uv = p => [dot(p, V.B.r), dot(p, V.B.u)];
+  V.caps = cut.caps.map(c => c.segs.map(g => [...uv(g[0]), ...uv(g[1])]));
+  V.section = sec;
+  return V;
+}
+// intervals of t in [t0, t1] where inside(t) holds; borders refined by bisection
+function insideRuns(inside, t0, t1, n) {
+  const edge = (a, b) => { const ia = inside(a); for (let i = 0; i < 40; i++) { const m = (a + b) / 2; if (inside(m) === ia) a = m; else b = m; } return (a + b) / 2; };
+  const out = []; let start = inside(t0) ? t0 : null, prev = t0;
+  for (let i = 1; i <= n; i++) {
+    const t = t0 + (t1 - t0) * i / n, on = inside(t);
+    if (on && start == null) start = edge(prev, t); else if (!on && start != null) { out.push([start, edge(prev, t)]); start = null; }
+    prev = t;
+  }
+  if (start != null) out.push([start, t1]);
+  return out;
+}
+// part of a view inside a circle, in the form drawGeometry expects
+function clipView(V, c, r) {
+  const inC = (x, y) => Math.hypot(x - c[0], y - c[1]) <= r;
+  const line = g => {
+    const dx = g[2] - g[0], dy = g[3] - g[1], fx = g[0] - c[0], fy = g[1] - c[1], A = dx * dx + dy * dy, Bq = fx * dx + fy * dy, D2 = Bq * Bq - A * (fx * fx + fy * fy - r * r);
+    if (!A || D2 <= 0) return [];
+    const t0 = Math.max(0, (-Bq - Math.sqrt(D2)) / A), t1 = Math.min(1, (-Bq + Math.sqrt(D2)) / A);
+    return t1 - t0 > 1e-9 ? [[g[0] + dx * t0, g[1] + dy * t0, g[0] + dx * t1, g[1] + dy * t1]] : [];
+  };
+  const poly = pts => { const out = []; for (const g of polySegs(pts)) for (const h of line(g)) { const l = out[out.length - 1]; if (l && Math.hypot(l[l.length - 1][0] - h[0], l[l.length - 1][1] - h[1]) < 1e-9) l.push([h[2], h[3]]); else out.push([[h[0], h[1]], [h[2], h[3]]]); } return out; };
+  const D2R = Math.PI / 180;
+  return Object.assign({}, V, {
+    vis: V.vis.flatMap(line), hidden: [], hiddenArcs: [], hiddenCurves: [], hiddenEllipses: [], hiddenSplines: [],
+    arcs: V.arcs.flatMap(a => insideRuns(t => inC(a.cx + a.r * Math.cos(t * D2R), a.cy + a.r * Math.sin(t * D2R)), a.a0, a.a1, 720).map(([a0, a1]) => Object.assign({}, a, { a0, a1 }))),
+    ellipses: V.ellipses.flatMap(e => insideRuns(t => inC(...ellPt(e, t)), e.u0, e.u1, 720).map(([u0, u1]) => Object.assign({}, e, { u0, u1, full: e.full && u1 - u0 >= 2 * Math.PI - 1e-6 }))),
+    curves: V.curves.flatMap(poly).concat(V.splines.flatMap(q => poly(splSample(q, 512)))), splines: [], clipLine: line,
+  });
+}
+// geometry of a view; T maps view to sheet coordinates with scale s
+function drawGeometry(S, V, T, s, w) {
+  const xE = e => { const c = T(e.cx, e.cy); return Object.assign({}, e, { cx: c[0], cy: c[1], mx: e.mx * s, my: e.my * s }); };
+  const xS = c => Object.assign({}, c, { poles: c.poles.map(q => T(q[0], q[1])) });
+  for (const [k, lw, ls, layer] of [['', w, 'solid', 'SICHTBAR'], ['hidden', LW.narrow, 'dash', 'VERDECKT']]) {
+    const get = n => V[k ? k + n : n.toLowerCase()];
+    for (const g of k ? V.hidden : V.vis) { const a = T(g[0], g[1]), b = T(g[2], g[3]); S.line(a[0], a[1], b[0], b[1], lw, ls, layer); }
+    for (const a of get('Arcs')) { const c = T(a.cx, a.cy); S.circle(c[0], c[1], a.r * s, lw, ls, a.a0, a.a1, layer); }
+    for (const c of get('Curves')) S.poly(c.map(q => T(q[0], q[1])), lw, ls, false, layer);
+    for (const e of get('Ellipses')) S.ellipse(xE(e), lw, ls, layer);
+    for (const c of get('Splines')) S.spline(xS(c), lw, ls, layer);
+  }
+}
+function drawHatch(S, V, T, s) {
+  if (!V.caps) return;
+  const step = Math.max(1.2, Math.min(3, Math.sqrt((V.bbox.umax - V.bbox.umin) * (V.bbox.vmax - V.bbox.vmin)) * s / 25)) / s;
+  for (const segs of V.caps) for (const h of hatchLines(segs, step)) for (const g of V.clipLine ? V.clipLine(h) : [h]) { const a = T(g[0], g[1]), b = T(g[2], g[3]); S.line(a[0], a[1], b[0], b[1], LW.narrow * 0.72, 'solid', 'SCHRAFFUR'); }
+}
+// wall thicknesses of a hollow section, measured on lines across the middle region (the first line without a hole
+// in the wall counts). Only straight walls square to the measuring direction are dimensioned.
+function wallThickness(V) {
+  const b = V.bbox, segs = V.caps.flat();
+  const measure = (axis, lo, hi, lo2, hi2) => {
+    const o = 1 - axis;
+    for (const f of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8]) {
+      const at = lo2 + (hi2 - lo2) * (f + 1e-4), hits = [];
+      for (const g of segs) {
+        const p = [g[0], g[1]], q = [g[2], g[3]];
+        if ((p[o] > at) === (q[o] > at)) continue;
+        hits.push({ t: p[axis] + (q[axis] - p[axis]) * (at - p[o]) / (q[o] - p[o]), square: Math.abs(q[axis] - p[axis]) < 1e-6 });
+      }
+      hits.sort((x, y) => x.t - y.t);
+      const [h0, h1] = hits;
+      if (h1 && h0.square && h1.square && h0.t - lo < 1e-6 && h1.t - h0.t < (hi - lo) * 0.45) return h1.t - h0.t;
+    }
+    return null;
+  };
+  return { side: measure(0, b.umin, b.umax, b.vmin, b.vmax), bottom: measure(1, b.vmin, b.vmax, b.umin, b.umax) };
+}
+// line of the cutting plane in a view that looks along the plane: thick ends, arrows in viewing direction, letters
+function sectionMark(S, V, T, sec) {
+  const { p, n } = sec.value, B = V.B, nu = dot(n, B.r), nv = dot(n, B.u);
+  const b = V.bbox, dir = [-nv, nu], c = [dot(p, B.r), dot(p, B.u)];
+  // extent of the view along the plane line
+  const corners = [[b.umin, b.vmin], [b.umax, b.vmin], [b.umin, b.vmax], [b.umax, b.vmax]].map(q => (q[0] - c[0]) * dir[0] + (q[1] - c[1]) * dir[1]);
+  const end = (t, k) => { const q = T(c[0] + dir[0] * t, c[1] + dir[1] * t); return [q[0] + dir[0] * k, q[1] + dir[1] * k]; };
+  // everything stays within 7 mm of the view, because the first dimension line lies at 8 mm
+  const a = end(Math.min(...corners), -6), e = end(Math.max(...corners), 6);
+  S.line(a[0], a[1], e[0], e[1], LW.narrow, 'chain', 'SCHNITT');
+  for (const [q, k] of [[a, 1], [e, -1]]) {
+    S.line(q[0], q[1], q[0] + dir[0] * k * 5, q[1] + dir[1] * k * 5, LW.wide, 'solid', 'SCHNITT');
+    const tail = [q[0] + nu * 7, q[1] + nv * 7]; // the arrow comes from the viewer's side and touches the line
+    S.line(tail[0], tail[1], q[0], q[1], LW.narrow, 'solid', 'SCHNITT'); S.arrow(q[0], q[1], -nu, -nv);
+    S.text(tail[0] + dir[0] * k * 2 + nu * 3, tail[1] + dir[1] * k * 2 + nv * 3.5 - 2.5, sec.name, 5, { a: 'c' });
+  }
+}
+// boxes stacked in columns of the given height; returns null if one box is too high
+function packColumns(items, height, gap) {
+  let x = 0, y = 0, colW = 0;
+  const pos = [];
+  for (const it of items) {
+    if (it.h > height) return null;
+    if (y > 0 && y + it.h > height) { x += colW + gap; y = 0; colW = 0; }
+    pos.push([x, y]); y += it.h + gap; colW = Math.max(colW, it.w);
+  }
+  return { w: items.length ? x + colW : 0, pos };
+}
+
 // ───────────────────── main ─────────────────────
 // Hidden-line removal is the expensive step. makeAsync lets the caller compute it elsewhere (a worker)
 // and caches results per body and view: compute(shape, [{d, up, hidden}]) → Promise<[hlr result]>.
@@ -350,16 +473,17 @@ D.makeAsync = async function (res, partIdx, opts, compute, cache) {
   const sk = part.solid ? part.solid.key : 'p' + partIdx;
   for (let round = 0; round < 4; round++) {
     const missing = new Map();
-    const hlr = (shape, d, up, hidden) => {
-      const k = hlrKey(sk, d, up, hidden);
+    const hlr = (shape, d, up, hidden, shapeKey) => {
+      const k = hlrKey(shapeKey || sk, d, up, hidden);
       if (cache.has(k)) return cache.get(k);
-      missing.set(k, { d, up, hidden: !!hidden });
+      if (!missing.has(shape)) missing.set(shape, new Map());
+      missing.get(shape).set(k, { d, up, hidden: !!hidden });
       return EMPTY_HLR;
     };
     const dw = D.make(res, partIdx, Object.assign({}, opts, { hlr }));
     if (!missing.size) return dw;
-    const keys = [...missing.keys()], out = await compute(part.shape, [...missing.values()]);
-    keys.forEach((k, i) => cache.set(k, out[i]));
+    const jobs = [...missing].map(([shape, views]) => compute(shape, [...views.values()]).then(out => [...views.keys()].forEach((k, i) => cache.set(k, out[i]))));
+    await Promise.all(jobs);
   }
   return D.make(res, partIdx, opts);
 };
@@ -392,14 +516,32 @@ D.make = function (res, partIdx, opts) {
     f.c0 = c[0]; f.c1 = c[1];
     feats.push(f);
   }
+  // sections and details of this part
+  const warnings = [], secs = [], details = [];
+  for (const sec of res.sections || []) {
+    const V = sectionView(part, sec, opts);
+    if (V) secs.push(V); else if (res.parts.length === 1) warnings.push(`Schnitt „${sec.name}“ trifft das Teil nicht.`);
+  }
+  for (const det of res.details || []) {
+    const a = det.value, uv = V => [dot(a.p, V.B.r), dot(a.p, V.B.u)], r = a.d / 2;
+    if (a.p.some((x, i) => x < bb.min[i] - r || x > bb.max[i] + r)) { if (res.parts.length === 1) warnings.push(`Einzelheit „${det.name}“ liegt neben dem Teil.`); continue; }
+    // named view, else a section through the point, else the front view
+    const named = a.view && (secs.find(v => v.section.name === a.view) || (VIEWS3.includes(a.view) ? views[a.view] : null));
+    if (a.view && !named) { warnings.push(`Einzelheit „${det.name}“: Ansicht „${a.view}“ gibt es nicht.`); continue; }
+    const V = named || secs.find(v => Math.abs(dot(sub(a.p, v.section.value.p), v.section.value.n)) < 1e-6) || views.front;
+    details.push({ det, V, c: uv(V), r });
+  }
+  const extras = s => secs.map(V => ({ V, w: (V.bbox.umax - V.bbox.umin) * s + 24, h: (V.bbox.vmax - V.bbox.vmin) * s + 26 }))
+    .concat(details.map(d => ({ d, w: 2 * d.r * d.det.value.scale + 4, h: 2 * d.r * d.det.value.scale + 10 })));
   // margins needed around the view block (sheet mm)
   const mL = 30, mT = 24, gap = 24, mB = 22;
   const tryLayout = (sheetName, s) => {
     const [W, H] = D.SHEETS[sheetName];
     const areaX0 = 20 + 4, areaX1 = W - 10 - 4, areaY0 = 10 + 36 + 6, areaY1 = H - 10 - 4;
-    const bw = mL + Wf * s + gap + Wl * s + 6;
+    const ex = extras(s), pack = packColumns(ex, areaY1 - areaY0, 6), bw0 = mL + Wf * s + gap + Wl * s + 6;
+    const bw = bw0 + (ex.length ? gap - 6 + (pack ? pack.w : 1e9) : 0);
     const bh = mT + Hf * s + (turned ? 12 : gap + Ht * s) + mB;
-    return { ok: bw <= areaX1 - areaX0 && bh <= areaY1 - areaY0, W, H, bw, bh, areaX0, areaX1, areaY0, areaY1, s };
+    return { ok: bw <= areaX1 - areaX0 && bh <= areaY1 - areaY0, W, H, bw, bh, areaX0, areaX1, areaY0, areaY1, s, ex, pack, bw0 };
   };
   let lay = null, scaleSel = null;
   const sheets = opts.sheet === 'auto' ? ['A4', 'A3', 'A2'] : [opts.sheet];
@@ -414,7 +556,6 @@ D.make = function (res, partIdx, opts) {
       lay = l; scaleSel = sc; break outer;
     }
   }
-  const warnings = [];
   if (!lay) { scaleSel = scales[scales.length - 1] || [1, 1]; lay = tryLayout(sheets[sheets.length - 1], scaleSel[0] / scaleSel[1]); warnings.push('Teil passt nicht aufs Blatt; Maßstab/Format manuell wählen.'); }
   const s = lay.s;
   const sheetName = Object.keys(D.SHEETS).find(k => D.SHEETS[k][0] === lay.W);
@@ -436,21 +577,7 @@ D.make = function (res, partIdx, opts) {
   const leftO = [frontO[0] + Wf * s + gap, frontO[1]];
   const place = { front: frontO, top: topO, left: leftO };
   const toSheet = (k, u, v) => { const V = views[k]; const o = place[k]; return [o[0] + (u - V.bbox.umin) * s, o[1] + (v - V.bbox.vmin) * s]; };
-  for (const k of VIEWS3) {
-    const V = views[k];
-    for (const g of V.vis) { const a = toSheet(k, g[0], g[1]), b = toSheet(k, g[2], g[3]); S.line(a[0], a[1], b[0], b[1], LW.wide, 'solid', 'SICHTBAR'); }
-    for (const g of V.hidden) { const a = toSheet(k, g[0], g[1]), b = toSheet(k, g[2], g[3]); S.line(a[0], a[1], b[0], b[1], LW.narrow, 'dash', 'VERDECKT'); }
-    for (const a of V.arcs) { const c = toSheet(k, a.cx, a.cy); S.circle(c[0], c[1], a.r * s, LW.wide, 'solid', a.a0, a.a1, 'SICHTBAR'); }
-    for (const a of V.hiddenArcs) { const c = toSheet(k, a.cx, a.cy); S.circle(c[0], c[1], a.r * s, LW.narrow, 'dash', a.a0, a.a1, 'VERDECKT'); }
-    for (const c of V.curves) S.poly(c.map(q => toSheet(k, q[0], q[1])), LW.wide, 'solid', false, 'SICHTBAR');
-    for (const c of V.hiddenCurves) S.poly(c.map(q => toSheet(k, q[0], q[1])), LW.narrow, 'dash', false, 'VERDECKT');
-    const xE = e => { const c = toSheet(k, e.cx, e.cy); return Object.assign({}, e, { cx: c[0], cy: c[1], mx: e.mx * s, my: e.my * s }); };
-    const xS = c => Object.assign({}, c, { poles: c.poles.map(q => toSheet(k, q[0], q[1])) });
-    for (const e of V.ellipses) S.ellipse(xE(e), LW.wide, 'solid', 'SICHTBAR');
-    for (const e of V.hiddenEllipses) S.ellipse(xE(e), LW.narrow, 'dash', 'VERDECKT');
-    for (const c of V.splines) S.spline(xS(c), LW.wide, 'solid', 'SICHTBAR');
-    for (const c of V.hiddenSplines) S.spline(xS(c), LW.narrow, 'dash', 'VERDECKT');
-  }
+  for (const k of VIEWS3) drawGeometry(S, views[k], (u, v) => toSheet(k, u, v), s, LW.wide);
   // centre lines and hole callouts
   const holeGroups = { front: new Map(), top: new Map(), left: new Map() };
   const centersDone = new Set();
@@ -619,8 +746,8 @@ D.make = function (res, partIdx, opts) {
     const [Wi, Hi] = ext('iso');
     const cands = [[leftO[0], Math.min(frontO[1] - gap / 2, isoMaxY)], [Math.max(leftO[0], isoMinX), frontO[1] - gap / 2]];
     let cx0 = 0, cy1 = 0, bestF = -1;
-    for (const [x0c, y1c] of cands) { const f = Math.min((lay.areaX1 - x0c - 4) / Math.max(Wi, 1e-9), (y1c - lay.areaY0 - 6) / Math.max(Hi, 1e-9)); if (f > bestF) { bestF = f; cx0 = x0c; cy1 = y1c; } }
-    const cx1 = lay.areaX1, cy0 = lay.areaY0;
+    for (const [x0c, y1c] of cands) { const f = Math.min(((lay.ex.length ? bx + lay.bw0 : lay.areaX1) - x0c - 4) / Math.max(Wi, 1e-9), (y1c - lay.areaY0 - 6) / Math.max(Hi, 1e-9)); if (f > bestF) { bestF = f; cx0 = x0c; cy1 = y1c; } }
+    const cx1 = lay.ex.length ? bx + lay.bw0 : lay.areaX1, cy0 = lay.areaY0;
     const availW = cx1 - cx0 - 4, availH = cy1 - cy0 - 6;
     if (availW > 20 && availH > 20) {
       let si = s;
@@ -635,6 +762,48 @@ D.make = function (res, partIdx, opts) {
       for (const a of V.arcs) S.circle(ox + (a.cx - V.bbox.umin) * si, oy + (a.cy - V.bbox.vmin) * si, a.r * si, LW.wide * 0.7, 'solid', a.a0, a.a1, 'SICHTBAR');
       if (Math.abs(si - s) > 1e-9) { const sc = D.SCALES.find(x => Math.abs(x[0] / x[1] - si) < 1e-9); S.text(ox + Wi * si / 2, oy - 5, '(' + (sc ? sc[0] + ':' + sc[1] : K.fmtDE(si, 3)) + ')', TXT.small, { a: 'c' }); }
     }
+  }
+  // sections and details, stacked to the right of the standard views
+  if (lay.ex.length) {
+    const X0 = bx + lay.bw0 + gap - 6, origin = new Map(), pos = lay.pack ? lay.pack.pos : lay.ex.map((_, i) => [i * 40, 0]);
+    const viewT = V => { const k = VIEWS3.find(n => views[n] === V); return k ? (u, v) => toSheet(k, u, v) : origin.get(V); };
+    lay.ex.forEach((it, i) => {
+      const x = X0 + pos[i][0], top = lay.areaY1 - pos[i][1];
+      if (it.V) {
+        const V = it.V, b = V.bbox, x0 = x + 18, y0 = top - it.h + 4;
+        const T = (u, v) => [x0 + (u - b.umin) * s, y0 + (v - b.vmin) * s];
+        origin.set(V, T);
+        drawHatch(S, V, T, s); drawGeometry(S, V, T, s, LW.wide);
+        S.text((x0 + T(b.umax, 0)[0]) / 2, top - 6, `${V.section.name}–${V.section.name}`, 5, { a: 'c' });
+        // axes of holes and shafts that lie in the plane or point at the viewer
+        const { p, n } = V.section.value, seen = new Set();
+        for (const f of feats) {
+          const c0 = T(dot(f.c0, V.B.r), dot(f.c0, V.B.u)), c1 = T(dot(f.c1, V.B.r), dot(f.c1, V.B.u)), ad = Math.abs(dot(f.axis, n)), h0 = dot(sub(f.c0, p), n), h1 = dot(sub(f.c1, p), n);
+          const key = [...c0, ...c1].map(q => q.toFixed(2)).join();
+          if (seen.has(key)) continue;
+          if (ad < 1e-6 && Math.abs(h0) < 1e-3) { const L = Math.hypot(c1[0] - c0[0], c1[1] - c0[1]) || 1, ux = (c1[0] - c0[0]) / L * 2.5, uy = (c1[1] - c0[1]) / L * 2.5; S.line(c0[0] - ux, c0[1] - uy, c1[0] + ux, c1[1] + uy, LW.narrow * 0.72, 'chain', 'MITTEL'); }
+          else if (ad > 1 - 1e-6 && f.d && Math.min(h0, h1) < -1e-6) { const e = f.d / 2 * s + 2.5; S.line(c0[0] - e, c0[1], c0[0] + e, c0[1], LW.narrow * 0.72, 'chain', 'MITTEL'); S.line(c0[0], c0[1] - e, c0[0], c0[1] + e, LW.narrow * 0.72, 'chain', 'MITTEL'); }
+          else continue;
+          seen.add(key);
+        }
+        if (opts.dims) {
+          const w = wallThickness(V);
+          if (w.side) dimLinear(S, T(b.umin, b.vmax), T(b.umin + w.side, b.vmax), 1, 7, K.fmtDE(w.side));
+          if (w.bottom) dimLinear(S, T(b.umin, b.vmin), T(b.umin, b.vmin + w.bottom), 1, 8, K.fmtDE(w.bottom));
+        }
+        // cutting plane in a standard view that looks along it
+        const k = ['top', 'front', 'left'].find(q => VIEWS3.includes(q) && Math.abs(dot(n, views[q].B.d)) < 1e-6);
+        if (k) sectionMark(S, views[k], (u, v) => toSheet(k, u, v), V.section);
+      } else {
+        const { det, V, c, r } = it.d, k = det.value.scale, R = r * k, cx = x + R + 2, cy = top - 8 - R;
+        const T = (u, v) => [cx + (u - c[0]) * k, cy + (v - c[1]) * k], C = clipView(V, c, r);
+        drawHatch(S, C, T, k); drawGeometry(S, C, T, k, LW.wide);
+        S.circle(cx, cy, R, LW.narrow, 'solid', 0, 360, 'SCHNITT');
+        S.text(cx, top - 5, `${det.name} (${k >= 1 ? K.fmtDE(k) + ':1' : '1:' + K.fmtDE(1 / k)})`, 5, { a: 'c' });
+        const T0 = viewT(V);
+        if (T0) { const q = T0(c[0], c[1]), e = r * s * Math.SQRT1_2; S.circle(q[0], q[1], r * s, LW.narrow, 'solid', 0, 360, 'SCHNITT'); S.text(q[0] + e + 1.5, q[1] + e + 1, det.name, 5); }
+      }
+    });
   }
   // view labels only for the iso view (standard views in method 1 need no labels)
   return { prims: S.p, sheet: { name: sheetName, w: lay.W, h: lay.H }, scale: scaleSel, warnings, part: part.name };
@@ -837,7 +1006,7 @@ D.latin1 = latin1; D.concat = concat;
 
 // DXF writer. Default R2000 (AC1015): exact ARC/CIRCLE/ELLIPSE/SPLINE, lineweights, $INSUNITS = mm.
 // opts.version = 'R12' writes AC1009 for old/simple readers (ellipses and splines become polylines).
-const DXF_LAYERS = { RAHMEN: ['CONTINUOUS', 7], SICHTBAR: ['CONTINUOUS', 7], VERDECKT: ['DASHED', 3], MITTEL: ['CENTER', 1], MASS: ['CONTINUOUS', 4], TEXT: ['CONTINUOUS', 7], GEWINDE: ['CONTINUOUS', 2] };
+const DXF_LAYERS = { RAHMEN: ['CONTINUOUS', 7], SICHTBAR: ['CONTINUOUS', 7], VERDECKT: ['DASHED', 3], MITTEL: ['CENTER', 1], MASS: ['CONTINUOUS', 4], TEXT: ['CONTINUOUS', 7], GEWINDE: ['CONTINUOUS', 2], SCHRAFFUR: ['CONTINUOUS', 8], SCHNITT: ['CONTINUOUS', 1] };
 const DXF_LTYPES = [['CONTINUOUS', 'Solid line', []], ['DASHED', '__ __ __', [3, -0.75]], ['CENTER', '____ _ ____', [6, -0.75, 0.125, -0.75]]];
 const DXF_LW = [0, 5, 9, 13, 15, 18, 20, 25, 30, 35, 40, 50, 53, 60, 70, 80, 90, 100, 106, 120, 140, 158, 200, 211];
 const dxfText = t => t.replace(/Ø/g, '%%c').replace(/±/g, '%%p').replace(/°/g, '%%d');
