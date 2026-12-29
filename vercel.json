@@ -5,7 +5,7 @@
   ],
   "headers": [
     {
-      "source": "/p3d/lib/occt-(.*)",
+      "source": "/p3d/lib/(occt|planegcs)-(.*)",
       "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
     },
     {
