@@ -19,11 +19,16 @@ V.createService = function () {
   const part = key => { const p = kernel.partByKey(key); if (!p) throw new Error('Der Stand ist veraltet, bitte noch einmal'); return p; };
   const methods = {
     // have: keys of the meshes the page already holds; sketchOnly: stop after the sketch at this position,
-    // hold: points of it that should stay
-    run({ no, src, have, sketchOnly, hold }) {
-      const res = kernel.run(src, sketchOnly != null ? { sketchOnly, hold } : null);
+    // hold: points of it that should stay; docs: sources of used documents by name
+    run({ no, src, have, sketchOnly, hold, docs }) {
+      const res = kernel.run(src, { sketchOnly, hold, docs });
       runs.set(no, res); while (runs.size > 4) runs.delete(runs.keys().next().value);
       return V.pack(res, new Set(have));
+    },
+    // one position of a parameter: errors, failed checks and collisions, without meshes
+    probe({ src, docs, params }) {
+      const r = kernel.run(src, { module: true, probe: true, docs, params });
+      return { errors: r.errors.map(e => e.msg), failed: r.checks.filter(c => !c.ok).map(c => c.name), clashes: r.clashes };
     },
     clear() { kernel.clearCache(); return null; },
     section({ key, plane }) {
@@ -33,10 +38,13 @@ V.createService = function () {
       return { key: c.key, caps: c.caps, plane };
     },
     ghost({ no, uid }) { const r = runs.get(no), l = r && r.leaves.find(x => x.uid === uid); return l && l.local ? K.leafMesh(l) : null; },
-    // binary B-rep of a part or cut, for the drawing worker
-    bin({ key, cut }) { return K.shapeToBin(cut ? cuts.get(cut).shape : part(key).shape); },
+    // binary B-rep of a part or cut, or a list of them for several parts, for the drawing worker
+    bin({ key, cut, keys }) {
+      if (keys) return keys.map(k => K.shapeToBin(part(k).shape));
+      return K.shapeToBin(cut ? cuts.get(cut).shape : part(key).shape);
+    },
     step({ keys }) { return K.toSTEP(keys.map(part)); },
-    hlr({ bin, views }) { const s = K.shapeFromBin(bin); try { return views.map(v => K.hlr(s, v.d, v.up, v.hidden)); } finally { K.freeShape(s); } },
+    hlr({ bin, views }) { const s = [bin].flat().map(K.shapeFromBin); try { return views.map(v => K.hlr(s, v.d, v.up, v.hidden)); } finally { s.forEach(K.freeShape); } },
   };
   return (method, args) => { try { return methods[method](args || {}); } catch (e) { throw new Error(K.occMsg(e)); } };
 };
@@ -49,14 +57,14 @@ V.pack = function (res, have) {
     return o;
   };
   const out = {
-    src: res.src, ast: res.ast, time: res.time, meta: res.meta, metaNodes: res.metaNodes, errors: res.errors, warnings: res.warnings, notes: res.notes,
+    src: res.src, ast: res.ast, time: res.time, meta: res.meta, metaNodes: res.metaNodes, errors: res.errors, warnings: res.warnings, notes: res.notes, uses: res.uses,
     params: res.params.map(p => Object.assign({}, p, { value: val(p.value) })),
     values: [...res.values].map(([k, v]) => [k, val(v)]), vars: res.env ? [...res.env.vars].map(([k, v]) => [k, val(v)]) : [],
     sections: res.sections.map(s => Object.assign({}, s, { value: val(s.value) })), details: res.details.map(s => Object.assign({}, s, { value: val(s.value) })),
     checks: res.checks, leaves: res.leaves.map(leaf),
     sketches: res.sketches.map(s => Object.assign({}, s, { rules: s.rules.map(r => Object.assign({}, r, { refs: val(r.refs) })), edges: s.edges.map(e => Object.assign({}, e)) })),
     parts: res.parts.map(p => ({
-      name: p.name, stmt: p.stmt, attrs: p.attrs, color: p.color, material: p.material, density: p.density, props: p.props,
+      name: p.name, stmt: p.stmt, attrs: p.attrs, color: p.color, material: p.material, density: p.density, props: p.props, count: p.count, sid: p.sid, frames: p.frames,
       key: p.solid.key, leafIds: p.leaves.map(l => l.id), triLeaf: p.mesh.triLeaf, mesh: have.has(p.solid.key) ? null : Object.assign({}, p.mesh, { triLeaf: null }),
     })),
   };

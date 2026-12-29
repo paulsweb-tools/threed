@@ -8,8 +8,8 @@
 'use strict';
 
 const K = {};
-K.VERSION = '0.8.0';
-K.LANG_VERSION = '0.4';
+K.VERSION = '0.9.0';
+K.LANG_VERSION = '0.5';
 
 // ───────────────────────────── vector & matrix ─────────────────────────────
 const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -201,7 +201,7 @@ function lex(src, errs) {
   }
   // drop newlines inside brackets and for line continuations
   const out = [];
-  const open = []; // open brackets; inside { } line ends separate the entries of a sketch
+  const open = []; // open brackets; inside { } line ends separate the entries (sketch, body of a function)
   const contAfter = new Set(['+', '-', '*', '/', '%', '^', '&', '|', '=', ',', '(', '[', '{', '?', ':', '..', '==', '!=', '<', '>', '<=', '>=', '&&', '||', '!', '.']);
   const contBefore = new Set(['.', '+', '-', '*', '/', '&', '|', '?', ':', ')', ']', '}', '..', '&&', '||']);
   for (let k = 0; k < toks.length; k++) {
@@ -214,7 +214,7 @@ function lex(src, errs) {
       while (nk < toks.length && toks[nk].t === 'nl') nk++;
       // (not after an operator or comma: `- let x = …` / `(let x = …` is an inline binding)
       const pv = out.length ? out[out.length - 1] : null;
-      if (open.length && nk < toks.length && ['part', 'param', 'let', 'meta', 'fn'].includes(toks[nk].t) && !(toks[nk].t === 'let' && pv && contAfter.has(pv.t))) open.length = 0;
+      if (open.length && nk < toks.length && ['part', 'param', 'let', 'meta', 'fn'].includes(toks[nk].t) && !(toks[nk + 1] && toks[nk + 1].t === '=') && !(toks[nk].t === 'let' && pv && contAfter.has(pv.t))) open.length = open.lastIndexOf('{') + 1;
       if (open.length && open[open.length - 1] !== '{') continue;
       const prev = out.length ? out[out.length - 1] : null;
       if (!prev || prev.t === 'nl') continue;
@@ -235,7 +235,8 @@ function parse(src) {
   const errors = [];
   const toks = lex(src, errors);
   let p = 0;
-  const peek = (o = 0) => toks[p + o];
+  let blocks = 0; // nesting of function bodies in { }
+  const peek = (o = 0) => toks[Math.min(p + o, toks.length - 1)];
   const at = t => toks[p].t === t;
   const next = () => toks[p++];
   const expect = (t, what) => {
@@ -244,7 +245,7 @@ function parse(src) {
   };
   const endStmt = () => {
     if (at('nl') || at(';')) { next(); return; }
-    if (at('eof')) return;
+    if (at('eof') || (blocks && at('}'))) return;
     const k = toks[p];
     throw SyntaxErr('Zeilenende erwartet', k.s, k.e);
   };
@@ -300,9 +301,37 @@ function parse(src) {
         if (!at(')')) expect(',');
       }
       expect(')');
-      expect('=');
+      if (at('{')) {
+        const b = block();
+        const node = { k: 'fn', name: id.v, params, body: b, s: t.s, e: b.e };
+        endStmt();
+        return node;
+      }
+      expect('=', '„=“ oder „{“');
       const body = expr();
       const node = { k: 'fn', name: id.v, params, body, s: t.s, e: body.e };
+      endStmt();
+      return node;
+    }
+    // use "Document" as name: another document as a module
+    if (t.t === 'id' && t.v === 'use' && peek(1).t === 'str') {
+      next();
+      const nt = next(), as = expect('id', '„as“ und einen Namen');
+      if (as.v !== 'as') throw SyntaxErr('Erwartet „as“, z. B. use "Winkel" as winkel', as.s, as.e);
+      const id = expect('id', 'einen Namen');
+      const node = { k: 'use', doc: nt.v, docNode: { s: nt.s, e: nt.e }, name: id.v, nameS: id.s, nameE: id.e, s: t.s, e: id.e };
+      endStmt();
+      return node;
+    }
+    // document "Name" { … }: the script of a used document, embedded so that the file is complete
+    if (t.t === 'id' && t.v === 'document' && peek(1).t === 'str' && peek(2).t === '{') {
+      next();
+      const nt = next(), lb = next();
+      let depth = 1;
+      while (depth && !at('eof')) { const k = next(); if (k.t === '{') depth++; else if (k.t === '}') depth--; }
+      if (depth) throw SyntaxErr('Das eingebettete Dokument ist nicht geschlossen, „}“ fehlt', lb.s, lb.e);
+      const rb = toks[p - 1];
+      const node = { k: 'document', name: nt.v, nameNode: { s: nt.s, e: nt.e }, lb: lb.s, rb: rb.s, s: t.s, e: rb.e };
       endStmt();
       return node;
     }
@@ -327,6 +356,30 @@ function parse(src) {
     const node = { k: 'expr', v, s: v.s, e: v.e };
     endStmt();
     return node;
+  }
+  // body of a function: bindings, one per line; the last line is the result
+  function block() {
+    const lb = expect('{'), body = [];
+    blocks++;
+    try {
+      while (!at('}')) {
+        if (at('nl') || at(';')) { next(); continue; }
+        const t = peek(), p0 = p;
+        if (at('eof') || ['part', 'param', 'meta'].includes(t.t)) throw SyntaxErr('Die Funktion ist nicht geschlossen, „}“ fehlt', lb.s, lb.e);
+        try {
+          const st = statement();
+          if (!['let', 'fn', 'expr'].includes(st.k)) throw SyntaxErr('In einer Funktion sind nur Namen, Funktionen und das Ergebnis möglich', st.s, st.e);
+          body.push(st);
+        } catch (e) {
+          if (!e.p3s) throw e;
+          errors.push({ msg: e.message, s: e.s, e: e.e });
+          if (p === p0) next();
+          while (!at('eof') && !at('nl') && !at(';') && !at('}')) next();
+        }
+      }
+    } finally { blocks--; }
+    const rb = next();
+    return { k: 'block', body, lb: lb.s, rb: rb.s, s: lb.s, e: rb.e };
   }
   function expr() { return ternary(); }
   function ternary() {
@@ -386,7 +439,7 @@ function parse(src) {
     const list = [];
     while (!at(')')) {
       let name = null, s = peek().s;
-      if ((at('id') || at('fn')) && peek(1).t === '=') { name = next().v; next(); }
+      if ((at('id') || at('fn') || at('part')) && peek(1).t === '=') { name = next().v; next(); }
       const v = expr();
       list.push({ name, v, s, e: v.e });
       if (!at(')')) expect(',', '„,“ oder „)“');
@@ -940,8 +993,9 @@ class Solid {
   constructor(shape, leaves, key, attrs, frame) { this.shape = shape; this.leaves = leaves; this.key = key; this.attrs = attrs || {}; this.frame = frame || M4.ident(); }
 }
 // planar face of a body as a coordinate system: origin in the middle of the face, z out of the material
+// free: made by frame(…), not a face; bodies are put onto it without turning them over
 class Face {
-  constructor(frame) { this.frame = frame; }
+  constructor(frame, free) { this.frame = frame; if (free) this.free = true; }
   get center() { return [this.frame[3], this.frame[7], this.frame[11]]; }
   get normal() { return [this.frame[2], this.frame[6], this.frame[10]]; }
 }
@@ -950,6 +1004,8 @@ class Plane { constructor(p, n) { this.p = p; this.n = n; } }
 // circular region shown enlarged in the drawing
 class Area { constructor(p, d, scale, view) { this.p = p; this.d = d; this.scale = scale; this.view = view; } }
 class Fn { constructor(name, params, body, closure) { this.name = name; this.params = params; this.body = body; this.closure = closure; } }
+// another document (use "…" as name); get(params) evaluates it
+class Module { constructor(name, get) { this.name = name; this.get = get; } }
 class Builtin { constructor(name, sig, impl, doc) { this.name = name; this.sig = sig; this.impl = impl; this.doc = doc; } }
 K.Solid = Solid;
 K.Face = Face;
@@ -960,7 +1016,7 @@ class SkPoint { constructor(i) { this.i = i; } }
 class SkEdge { constructor(kind, o) { this.kind = kind; Object.assign(this, o); } } // line a–b | arc c, a → b, radius r | circle c, r
 class SkDim { constructor(cons, what) { this.cons = cons; this.what = what; } } // dimension that waits for its value: cons(v) → constraint
 
-const typeName = v => v instanceof Solid ? 'Körper' : v instanceof Face ? 'Fläche' : v instanceof Plane ? 'Ebene' : v instanceof Area ? 'Bereich' : v instanceof Profile ? 'Querschnitt' : v instanceof SkPoint ? 'Punkt der Skizze' : v instanceof SkEdge ? { line: 'Linie', arc: 'Bogen', circle: 'Kreis' }[v.kind] + ' der Skizze' : v instanceof SkDim ? 'Maß' : v instanceof Path3 ? 'Pfad' : v instanceof Thread ? 'Gewinde' : typeof v === 'number' || v instanceof Tol ? 'Zahl' : typeof v === 'string' ? 'Text' : Array.isArray(v) ? 'Liste' : typeof v === 'boolean' ? 'Wahrheitswert' : v instanceof Fn || v instanceof Builtin ? 'Funktion' : 'Wert';
+const typeName = v => v instanceof Solid ? 'Körper' : v instanceof Face ? (v.free ? 'Anschlussstelle' : 'Fläche') : v instanceof Module ? 'Dokument' : v instanceof Plane ? 'Ebene' : v instanceof Area ? 'Bereich' : v instanceof Profile ? 'Querschnitt' : v instanceof SkPoint ? 'Punkt der Skizze' : v instanceof SkEdge ? { line: 'Linie', arc: 'Bogen', circle: 'Kreis' }[v.kind] + ' der Skizze' : v instanceof SkDim ? 'Maß' : v instanceof Path3 ? 'Pfad' : v instanceof Thread ? 'Gewinde' : typeof v === 'number' || v instanceof Tol ? 'Zahl' : typeof v === 'string' ? 'Text' : Array.isArray(v) ? 'Liste' : typeof v === 'boolean' ? 'Wahrheitswert' : v instanceof Fn || v instanceof Builtin ? 'Funktion' : 'Wert';
 
 const isNumLike = v => typeof v === 'number' || v instanceof Tol;
 const isPoint = v => Array.isArray(v) && v.length >= 2 && v.length <= 3 && v.every(isNumLike);
@@ -974,6 +1030,14 @@ function planeFrame(p, n) {
   return [x[0], y2[0], n[0], p[0], x[1], y2[1], n[1], p[1], x[2], y2[2], n[2], p[2], 0, 0, 0, 1].map(v => v + 0);
 }
 
+// rotation and translation only (no mirroring, no scaling)?
+function isRigid(m) {
+  const c = i => [m[i], m[4 + i], m[8 + i]], [x, y, z] = [c(0), c(1), c(2)];
+  return [x, y, z].every(v => Math.abs(dot(v, v) - 1) < 1e-9) && Math.abs(dot(x, y)) < 1e-9 && dot(cross(x, y), z) > 0;
+}
+const lineOf = (src, pos) => { let k = 1; for (let i = 0; i < pos; i++) if (src.charCodeAt(i) === 10) k++; return k; };
+const roundM = m => m.map(v => (Math.round(v * 1e5) / 1e5 + 0).toString()).join();
+
 // ───────────────────────────── evaluator ─────────────────────────────
 function RunErr(msg, node) { const e = new Error(msg); e.s = node ? node.s : 0; e.e = node ? node.e : 0; e.p3s = true; return e; }
 
@@ -983,6 +1047,7 @@ K.SKETCH_FNS = SKETCH_FNS;
 
 function createKernel() {
   const solved = new Map(); // solver results by model
+  const overlaps = new Map(); // common volumes by body keys
   const cache = new Map();
   const cacheGet = k => { const v = cache.get(k); if (v) { cache.delete(k); cache.set(k, v); } return v; };
   const trash = [];
@@ -997,18 +1062,19 @@ function createKernel() {
     opts = opts || {};
     const t0 = Date.now();
     if (!oc) throw new Error('Geometriekern (OpenCascade) ist nicht geladen');
-    const res = { src, ast: null, parts: [], meta: {}, metaNodes: {}, params: [], errors: [], warnings: [], leaves: [], time: 0, notes: [], values: new Map(), sections: [], details: [], checks: [], sketches: [] };
+    const res = { src, ast: null, parts: [], meta: {}, metaNodes: {}, params: [], errors: [], warnings: [], leaves: [], time: 0, notes: [], values: new Map(), sections: [], details: [], checks: [], sketches: [], uses: [] };
     let ast;
     try { ast = parse(src); } catch (e) { res.errors.push({ msg: e.message, s: e.s || 0, e: e.e || 0 }); res.time = Date.now() - t0; return res; }
     res.ast = ast;
     for (const e of ast.errors) res.errors.push(e);
-    let steps = 0;
+    const budget = opts.budget || { steps: 0 }; // shared with used documents
     const global = new Map(Object.entries(builtins()));
-    const ctx = { res, steps: 0 };
+    const ctx = { res };
+    const calls = new Map(); // function → number of calls so far
     const leafSeen = new Map();
     const failed = new Set(); // names whose definition failed
 
-    function tick(node) { if (++steps > 300000) throw RunErr('Abbruch: zu viele Rechenschritte (Endlosschleife?)', node); }
+    function tick(node) { if (++budget.steps > 300000) throw RunErr('Abbruch: zu viele Rechenschritte (Endlosschleife?)', node); }
     function lookup(env, name, node) {
       for (let e = env; e; e = e.parent) if (e.vars.has(name)) return e.vars.get(name);
       if (global.has(name)) return global.get(name);
@@ -1072,14 +1138,20 @@ function createKernel() {
         }
         case 'bin': return binop(node, evalNode(node.a, env), evalNode(node.b, env));
         case 'mem': {
-          const o = evalNode(node.obj, env);
+          let o = evalNode(node.obj, env);
+          if (typeof o === 'string') o = partNamed(o, node.obj);
+          if (o instanceof Solid && o.names && o.names.vars.has(node.name)) { const v = namedValue(o, node.name); if (!res.values.has('.' + node.nameS)) res.values.set('.' + node.nameS, v); return v; }
+          if (o instanceof Module) return moduleValue(o, node.name, node, env);
           if (o instanceof Face) { if (node.name === 'center' || node.name === 'normal') return o[node.name]; }
           else if (o instanceof Thread || (o && typeof o === 'object' && !Array.isArray(o) && !(o instanceof Solid))) {
             if (node.name in o) return o[node.name];
           }
           if (Array.isArray(o)) { const i = { x: 0, y: 1, z: 2 }[node.name]; if (i != null) return o[i]; }
           if (o instanceof Tol) { if (node.name === 'lo') return o.lo; if (node.name === 'hi') return o.hi; if (node.name === 'v') return o.v; }
-          throw RunErr(`„.${node.name}“ gibt es für ${typeName(o)} nicht (Klammern vergessen?)`, node);
+          {
+            const names = o instanceof Solid && o.names ? [...o.names.vars.keys()] : [];
+            throw RunErr(names.length ? `„.${node.name}“ gibt es an diesem Körper nicht (vorhanden: ${names.join(', ')})` : `„.${node.name}“ gibt es für ${typeName(o)} nicht (Klammern vergessen?)`, node);
+          }
         }
         case 'call': return call(node, env);
         case 'sketch': return evalSketch(node, env);
@@ -1160,8 +1232,11 @@ function createKernel() {
 
     function call(node, env) {
       if (node.fn.k === 'mem') {
-        const obj = evalNode(node.fn.obj, env);
+        let obj = evalNode(node.fn.obj, env);
         const name = node.fn.name;
+        if (typeof obj === 'string') obj = partNamed(obj, node.fn.obj);
+        if (obj instanceof Module) return callFn(moduleValue(obj, name, node.fn, env), node, env);
+        if (obj instanceof Face) return faceMethod(obj, name, node, env);
         if (obj instanceof Solid) return solidMethod(obj, name, node, env);
         if (Array.isArray(obj) && obj.length && isSolids(obj) && ['fillet', 'chamfer', 'shell', 'face'].includes(name)) return solidMethod(unionAll(obj, node), name, node, env);
         if (obj instanceof Profile) {
@@ -1189,7 +1264,7 @@ function createKernel() {
           throw RunErr(`Methode „.${name}“ gibt es für Pfade nicht (möglich: at, rot)`, node.fn);
         }
         // on a list of bodies: every body on its own, so "- list" can still cut them in one operation
-        if (Array.isArray(obj) && isSolids(obj) && ['at', 'move', 'rot', 'rotate', 'mirror', 'scale', 'from', 'color', 'material', 'name'].includes(name)) {
+        if (Array.isArray(obj) && isSolids(obj) && ['at', 'move', 'rot', 'rotate', 'mirror', 'scale', 'from', 'join', 'bom', 'color', 'material', 'name'].includes(name)) {
           return obj.flat(Infinity).map(x => solidMethod(x, name, node, env)).flat();
         }
         throw RunErr(`Methode „${name}“ gibt es für ${typeName(obj)} nicht`, node.fn);
@@ -1206,18 +1281,141 @@ function createKernel() {
         if (!(v instanceof Solid) && !res.values.has(node.s)) res.values.set(node.s, v);
         return v;
       }
-      if (f instanceof Fn) {
-        if ((env.depth || 0) > 120) throw RunErr('Rekursion zu tief', node);
-        const a = bindArgs(f.params.map(p => p.name), node.args, env, node);
-        const e2 = { vars: new Map(), parent: f.closure, depth: (env.depth || 0) + 1, iter: env.iter };
-        for (const p of f.params) {
-          if (p.name in a) e2.vars.set(p.name, a[p.name]);
-          else if (p.def) e2.vars.set(p.name, evalNode(p.def, e2));
-          else throw RunErr(`Argument „${p.name}“ fehlt`, node);
-        }
-        return evalNode(f.body, e2);
+      return callFn(f, node, env);
+    }
+    function callFn(f, node, env) {
+      if (f instanceof Module) return callModule(f, node, env);
+      if (!(f instanceof Fn)) throw RunErr(`${typeName(f)} ist keine Funktion`, node.fn);
+      if ((env.depth || 0) > 120) throw RunErr('Rekursion zu tief', node);
+      const a = bindArgs(f.params.map(p => p.name), node.args, env, node);
+      const miss = f.params.find(p => !(p.name in a) && !p.def);
+      if (miss) throw RunErr(`Argument „${miss.name}“ fehlt`, node);
+      if (f.home && f.home !== runFn) return sealAll(foreign(f.doc, node, () => f.home(f, a, (env.depth || 0) + 1, env.iter)), node, a, env, f.doc);
+      // elements of a second call get their own identity
+      const n = calls.get(f) || 0; calls.set(f, n + 1);
+      return runFn(f, a, (env.depth || 0) + 1, (env.iter || '') + (n ? '/c' + n : ''));
+    }
+    function runFn(f, a, depth, iter) {
+      const e2 = { vars: new Map(), parent: f.closure, depth, iter };
+      for (const p of f.params) e2.vars.set(p.name, p.name in a ? a[p.name] : evalNode(p.def, e2));
+      if (f.body.k !== 'block') return evalNode(f.body, e2);
+      let v;
+      f.body.body.forEach((st, i, all) => {
+        const last = i === all.length - 1;
+        if (st.k === 'expr' ? !last : last) throw RunErr(last ? 'Die letzte Zeile muss das Ergebnis der Funktion sein' : 'Dieser Wert wird nicht verwendet – nur die letzte Zeile ist das Ergebnis', st);
+        if (st.k === 'let') e2.vars.set(st.name, evalNode(st.v, e2));
+        else if (st.k === 'fn') e2.vars.set(st.name, makeFn(st, e2));
+        else v = evalNode(st.v, e2);
+      });
+      if (v === undefined) throw RunErr('Die Funktion hat kein Ergebnis', f.body);
+      return v instanceof Solid ? withNames(v, e2.vars) : v;
+    }
+    const makeFn = (st, env) => { const f = new Fn(st.name, st.params, st.body, env); f.home = runFn; f.doc = opts.docName; return f; };
+
+    // ── names inside a body: a = arm(80); a.kopf. Frames, faces and bodies move along with the body
+    function withNames(s, vars) {
+      const key = hashStr('names' + JSON.stringify([...vars].map(([k, v]) => [k, K.packValue(v)])) + '(' + s.key + ')');
+      return derive(s, { key, names: { vars, base: M4.invert(s.frame) } });
+    }
+    function derive(s, over) {
+      const r = new Solid(s.shape, s.leaves, s.key, s.attrs, s.frame);
+      for (const k of ['sid', 'names', 'origin', 'idle', 'box', 'vol', 'ok']) if (s[k] !== undefined) r[k] = s[k];
+      return Object.assign(r, over);
+    }
+    function namedValue(s, name) {
+      const m = M4.mul(s.frame, s.names.base);
+      return (function move(v) {
+        if (v instanceof Face) return new Face(M4.mul(m, v.frame), v.free);
+        if (v instanceof Solid) return transformSolid(v, m, null);
+        return Array.isArray(v) && !isPoint(v) ? v.map(move) : v;
+      })(s.names.vars.get(name));
+    }
+    function partNamed(name, node) {
+      const p = res.parts.find(q => q.name === name);
+      if (!p && failed.has('part ' + name)) throw Object.assign(RunErr('', node), { quiet: true }); // reported at its definition
+      if (!p) throw RunErr(`Kein Teil „${name}“ vor dieser Zeile` + (res.parts.length ? ` (bekannt: ${res.parts.map(q => '"' + q.name + '"').join(', ')})` : ''), node);
+      return p.solid;
+    }
+
+    // ── other documents
+    function loadDoc(name, node) {
+      const own = ast.body.find(st => st.k === 'document' && st.name === name), text = own ? src.slice(own.lb + 1, own.rb) : (opts.docs || {})[name];
+      if (text == null) throw RunErr(`Das Dokument „${name}“ gibt es in diesem Browser nicht`, node);
+      const stack = opts.stack || [];
+      if (stack.includes(name)) throw RunErr(`„${name}“ verwendet sich selbst: ${stack.concat([name]).join(' → ')}`, node);
+      const docs = Object.assign({}, opts.docs);
+      for (const st of ast.body) if (st.k === 'document') docs[st.name] = src.slice(st.lb + 1, st.rb);
+      const done = new Map();
+      return new Module(name, params => {
+        const id = JSON.stringify(K.packValue(params));
+        if (!done.has(id)) done.set(id, run(text, { module: true, docName: name, params, docs, stack: stack.concat([name]), budget }));
+        const m = done.get(id), e = m.errors.find(x => !x.quiet);
+        if (e) throw Object.assign(new Error(e.msg), { p3s: true, line: lineOf(text, e.s) });
+        return m;
+      });
+    }
+    // errors of a used document are reported at the call
+    function foreign(doc, node, f) {
+      try { return f(); } catch (e) {
+        if (!e.p3s || e.foreign) throw e;
+        throw Object.assign(RunErr(`Dokument „${doc}“${e.line ? `, Zeile ${e.line}` : ''}: ${e.message}`, node), { foreign: true });
       }
-      throw RunErr(`${typeName(f)} ist keine Funktion`, node.fn);
+    }
+    function moduleValue(m, name, node, env) {
+      const r = foreign(m.name, node, () => m.get({}));
+      if (!r.env.vars.has(name)) throw RunErr(`„${name}“ gibt es im Dokument „${m.name}“ nicht`, node);
+      return sealAll(r.env.vars.get(name), node, { $nodes: {} }, env, m.name);
+    }
+    // name(L = 60): the parts of the document with other parameters; part="…" picks one
+    function callModule(m, node, env) {
+      const a = bindArgs(null, node.args, env, node), params = {};
+      if (a.$list.length) throw RunErr('Parameter eines Dokuments mit Namen angeben, z. B. L=60', node);
+      const base = foreign(m.name, node, () => { try { return m.get({}).params; } catch (e) { return null; } }); // names only
+      let pick = null;
+      for (const k in a) {
+        if (k.startsWith('$')) continue;
+        const known = !base || base.some(p => p.name === k);
+        if (k === 'part' && base && !known) { pick = a[k]; continue; }
+        if (!known) throw RunErr(`Das Dokument „${m.name}“ hat keinen Parameter „${k}“` + (base.length ? ` (möglich: ${base.map(p => p.name).join(', ')})` : ''), a.$nodes[k].v);
+        params[k] = a[k];
+      }
+      const r = foreign(m.name, node, () => m.get(params));
+      let parts = r.parts;
+      if (!parts.length) throw RunErr(`Das Dokument „${m.name}“ enthält kein Teil`, node);
+      if (pick != null) { parts = parts.filter(p => p.name === pick); if (!parts.length) throw RunErr(`Das Dokument „${m.name}“ hat kein Teil „${pick}“ (vorhanden: ${r.parts.map(p => p.name).join(', ')})`, a.$nodes.part.v); }
+      const out = parts.map((p, i) => { const q = seal(p.solid, node, a, env, m.name, i); return withNames(q, new Map([...r.env.vars].map(([k, v]) => [k, sealAll(v, node, a, env, m.name)]))); });
+      return out.length === 1 ? out[0] : out;
+    }
+    // bodies from another document: their elements stand for the call in this script
+    function sealAll(v, node, a, env, doc) {
+      if (v instanceof Solid) return seal(v, node, a, env, doc, 0);
+      return Array.isArray(v) ? v.map((x, i) => x instanceof Solid ? seal(x, node, a, env, doc, i) : sealAll(x, node, a, env, doc)) : v;
+    }
+    function seal(s, node, a, env, doc, no) {
+      const iter = env.iter || '', uid = 'module@' + node.s + iter + '.' + no;
+      const key = hashStr(uid + ':' + src.slice(node.s, node.e) + '(' + s.key + ')');
+      const leaves = s.leaves.map((l, i) => {
+        const o = Object.assign({}, l, { kind: 'module', orig: l.orig || l.kind, doc, node, nodeS: node.s, nodeE: node.e, rp: node.rp, args: {}, argNodes: {}, chain: [], iter, uid: uid + '~' + i });
+        for (const k in a) if (!k.startsWith('$')) o.args[k] = a[k];
+        for (const k in a.$nodes) o.argNodes[k] = a.$nodes[k];
+        delete o.edgeOp; delete o.id; delete o.part; delete o._w;
+        return o;
+      });
+      return derive(s, { key, leaves, origin: { node, from: [] } });
+    }
+    // frame(…) and faces: .at, .rot, .from give a new frame
+    function faceMethod(f, name, node, env) {
+      if (name === 'at' || name === 'move') { const v = vec3(bindArgs(['x', 'y', 'z'], node.args, env, node), node); return new Face(M4.mul(M4.translate(v[0], v[1], v[2]), f.frame), true); }
+      if (name === 'rot' || name === 'rotate') { const v = vec3(bindArgs(['x', 'y', 'z'], node.args, env, node), node); return new Face(M4.mul(M4.mul(M4.rotZ(v[2]), M4.mul(M4.rotY(v[1]), M4.rotX(v[0]))), f.frame), true); }
+      if (name === 'from') return new Face(M4.mul(placeOf(bindArgs(['ref'], node.args, env, node).ref, node, '.from').frame, f.frame), true);
+      throw RunErr(`Methode „.${name}“ gibt es für Flächen und Anschlussstellen nicht (möglich: at, rot, from)`, node.fn);
+    }
+    // face, frame, body, or name of an earlier part → value with a frame
+    function placeOf(ref, node, what) {
+      if (typeof ref === 'string') ref = partNamed(ref, node);
+      if (Array.isArray(ref) && ref.length && isSolids(ref)) ref = ref.flat(Infinity)[0];
+      if (!(ref instanceof Solid || ref instanceof Face)) throw RunErr(`${what} braucht einen Körper, eine Fläche, eine Anschlussstelle oder den Namen eines Teils, gefunden: ${typeName(ref)}`, node);
+      return ref;
     }
 
     // ── sketches
@@ -1501,6 +1699,7 @@ function createKernel() {
       leaf.local = shape;
       const s = new Solid(shape, [leaf], key, {});
       s.origin = { node, from: [] };
+      s.sid = { id: hashStr(kind + JSON.stringify(Object.keys(a).filter(k => !k.startsWith('$') && a[k] != null).map(k => [k, kv(a[k])])) + (extra && extra.keyExtra || '')), M: M4.ident() };
       cacheSet(key, s);
       return s;
     }
@@ -1512,6 +1711,8 @@ function createKernel() {
       const leaves = s.leaves.map(l => Object.assign({}, l, { M: M4.mul(m, l.M), chain: entry ? l.chain.concat([Object.assign({ m }, entry)]) : l.chain }, copy ? { iter: l.iter + copy, uid: l.uid + copy } : null));
       const r = new Solid(s.shape ? G.transform(s.shape, m) : null, leaves, key, Object.assign({}, s.attrs), M4.mul(m, s.frame));
       r.origin = { node: entry && entry.node, from: [s] };
+      r.names = s.names;
+      if (s.sid) r.sid = isRigid(m) ? { id: s.sid.id, M: M4.mul(m, s.sid.M) } : { id: hashStr('X' + roundM(M4.mul(m, s.sid.M)) + s.sid.id), M: M4.ident() };
       cacheSet(key, r);
       return r;
     }
@@ -1554,6 +1755,8 @@ function createKernel() {
       }
       const r = new Solid(shape, leaves, key, attrs, (a.shape ? a : tools.find(t => t.shape) || a).frame);
       r.origin = { node, from: [a].concat(tools) };
+      r.names = a.names;
+      if (a.sid && tools.every(t => t.sid)) { const inv = M4.invert(a.sid.M); r.sid = { id: hashStr(op + a.sid.id + tools.map(t => t.sid.id + roundM(M4.mul(inv, t.sid.M))).join()), M: a.sid.M }; }
       cacheSet(key, r);
       return op === 'diff' ? noteEffect(r, a, node) : r;
     }
@@ -1659,9 +1862,13 @@ function createKernel() {
       const leaf = makeLeaf(kind, Object.assign({ r, $env: env, $nodes: Object.assign({}, a.$nodes, a.$nodes.$0 ? { r: a.$nodes.$0 } : {}) }, at ? { at } : {}), node, { localSigs: sigs, local: null, edgeOp: { r, sels, at, n: edges.length } });
       const res2 = new Solid(shape, s.leaves.concat([leaf]), key, Object.assign({}, s.attrs), s.frame);
       res2.origin = { node, from: [s] };
+      res2.names = s.names;
+      res2.sid = opSid(s, kind + r + JSON.stringify([sels, at]));
       cacheSet(key, res2);
       return res2;
     }
+    // sid: identity of a shape without its position in space and in the script; equal parts are counted by it
+    function opSid(s, what) { return s.sid && { id: hashStr(what + roundM(s.sid.M) + s.sid.id), M: s.sid.M }; }
     // hollow body with walls of thickness t inside the given shape
     function shellOp(s, node, env) {
       const a = bindArgs(['t', 'open'], node.args, env, node), t = num(a.t, node);
@@ -1688,6 +1895,8 @@ function createKernel() {
       const leaf = makeLeaf('shell', a, node, { localSigs: sigs, local: null, edgeOp: { shell: true, r: t, sels, n: 0 } });
       const r = new Solid(shape, s.leaves.concat([leaf]), key, Object.assign({}, s.attrs), s.frame);
       r.origin = { node, from: [s] };
+      r.names = s.names;
+      r.sid = opSid(s, 'shell' + t + JSON.stringify(sels));
       cacheSet(key, r);
       return r;
     }
@@ -1730,20 +1939,30 @@ function createKernel() {
       if (name === 'from') {
         // place s in the frame of another body (or of an earlier part given by name)
         const a = bindArgs(['ref'], node.args, env, node);
-        let ref = a.ref;
-        if (typeof ref === 'string') {
-          const p = res.parts.find(q => q.name === ref);
-          if (!p) throw RunErr(`Kein Teil „${ref}“ vor dieser Zeile` + (res.parts.length ? ` (bekannt: ${res.parts.map(q => '"' + q.name + '"').join(', ')})` : ''), node);
-          ref = p.solid;
-        }
-        if (Array.isArray(ref) && ref.length && isSolids(ref)) ref = ref.flat(Infinity)[0];
-        if (!(ref instanceof Solid || ref instanceof Face)) throw RunErr(`.from braucht einen Körper, eine Fläche oder den Namen eines Teils, gefunden: ${typeName(ref)}`, node);
+        const ref = placeOf(a.ref, node, '.from');
         const entry = { op: 'from', node, iter: env.iter || '', argNodes: a.$nodes, args: {} };
         return transformSolid(s, ref.frame, entry);
       }
+      if (name === 'join') {
+        // put the own place of s onto the target; two faces look at each other, a frame keeps its direction
+        const a = bindArgs(['own', 'to', 'turn', 'slide', 'flip'], node.args, env, node);
+        if (a.own == null || a.to == null) throw RunErr('.join braucht die eigene Stelle und das Ziel, z. B. a.join(a.auge, "Halter".face(">Z"))', node);
+        if (/^\s*[<>][xyz]\s*$/i.test(a.own)) a.own = solidFace(s, a.own, null, a.$nodes.own.v);
+        else if (typeof a.own === 'string') { if (!s.names || !s.names.vars.has(a.own)) throw RunErr(`Der Körper hat keine Stelle „${a.own}“`, a.$nodes.own.v); a.own = namedValue(s, a.own); }
+        const own = placeOf(a.own, a.$nodes.own.v, '.join'), to = placeOf(a.to, a.$nodes.to.v, '.join');
+        const turn = a.turn == null ? 0 : num(a.turn, a.$nodes.turn.v), slide = a.slide == null ? 0 : num(a.slide, a.$nodes.slide.v);
+        const meet = (own instanceof Face && !own.free && to instanceof Face && !to.free) !== !!a.flip;
+        const m = M4.mul(M4.mul(to.frame, M4.mul(M4.translate(0, 0, slide), M4.rotZ(turn))), M4.mul(meet ? M4.rotX(180) : M4.ident(), M4.invert(own.frame)));
+        return transformSolid(s, m, { op: 'join', node, iter: env.iter || '', argNodes: a.$nodes, args: { turn, slide } });
+      }
+      if (name === 'bom') {
+        const a = bindArgs(['nr', 'note'], node.args, env, node), bom = Object.assign({}, s.attrs.bom);
+        for (const k of ['nr', 'note']) if (a[k] != null) bom[k] = typeof a[k] === 'number' ? K.formatNum(a[k]) : String(a[k]);
+        return derive(s, { attrs: Object.assign({}, s.attrs, { bom }) });
+      }
       if (name === 'at' || name === 'move') return moveSolid(s, node, env);
       const sigs = { rot: ['x', 'y', 'z', 'pivot'], rotate: ['x', 'y', 'z', 'pivot'], mirror: ['x', 'y', 'z', 'pivot'], scale: ['x', 'y', 'z', 'pivot'], color: ['c'], material: ['m'], name: ['n'] };
-      if (!sigs[name]) throw RunErr(`Unbekannte Methode „.${name}“ (möglich: at, rot, mirror, scale, from, face, shell, fillet, chamfer, color, material, name)`, node.fn);
+      if (!sigs[name]) throw RunErr(`Unbekannte Methode „.${name}“ (möglich: at, rot, mirror, scale, from, join, face, shell, fillet, chamfer, color, material, name, bom)`, node.fn);
       const a = bindArgs(sigs[name], node.args, env, node);
       const entry = { op: name === 'rotate' ? 'rot' : name, node, iter: env.iter || '', argNodes: a.$nodes, args: {} };
       // pivot=(x, y, z) or pivot=body (origin of its placement): rotate/mirror/scale about that point
@@ -1781,8 +2000,7 @@ function createKernel() {
         attrs.material = m; attrs.materialNode = node;
       }
       if (name === 'name') attrs.name = String(a.n);
-      const r = new Solid(s.shape, s.leaves, s.key, attrs, s.frame);
-      return r;
+      return derive(s, { attrs });
     }
     function parseColor(c, node) {
       if (typeof c === 'string') {
@@ -2107,7 +2325,7 @@ function createKernel() {
       def('atan2', ['y', 'x'], (a, node) => Math.atan2(num(a.y, node), num(a.x, node)) / D);
       // ── measuring, sections
       const bodyArg = (v, node) => {
-        if (typeof v === 'string') { const p = res.parts.find(x => x.name === v); if (!p) throw RunErr(`Teil „${v}“ gibt es (hier) noch nicht`, node); v = p.solid; }
+        if (typeof v === 'string') v = partNamed(v, node);
         if (Array.isArray(v) && v.length && isSolids(v)) v = unionAll(v, node);
         if (!(v instanceof Solid)) throw RunErr(`Körper oder Teilname erwartet, gefunden: ${typeName(v)}`, node);
         if (!v.shape) throw RunErr('Der Körper ist leer', node);
@@ -2132,6 +2350,16 @@ function createKernel() {
         if (!boxesMeet(s, t)) return 0;
         return measure('overlap', s, t, () => { const c = G.bool('intersect', s.shape, t.shape), v = G.volume(c); del(c); return v; }, node);
       }, 'Gemeinsames Volumen');
+      def('clash', ['...'], (a, node) => {
+        const list = a.$list.length ? a.$list.flat(Infinity).map(v => ({ name: typeof v === 'string' ? v : 'Körper', solid: bodyArg(v, node) })) : res.parts;
+        res.clashes = clashes(list);
+        return Math.round(res.clashes.reduce((q, c) => q + c.volume, 0) * 1e3) / 1e3;
+      }, 'Gemeinsames Volumen aller Teile');
+      def('frame', ['p', 'rot'], (a, node) => {
+        const p = a.p == null ? [0, 0, 0] : isPoint(a.p) ? vec3({ x: a.p }, node) : (() => { throw RunErr('frame braucht einen Punkt (x, y, z)', node); })();
+        const w = a.rot == null ? [0, 0, 0] : isNumLike(a.rot) ? [0, 0, +a.rot] : vec3({ x: a.rot }, node);
+        return new Face(M4.mul(M4.translate(p[0], p[1], p[2]), M4.mul(M4.rotZ(w[2]), M4.mul(M4.rotY(w[1]), M4.rotX(w[0])))), true);
+      }, 'Anschlussstelle');
       def('volume', ['body'], (a, node) => volumeOf(bodyArg(a.body, node)), 'Volumen in mm³');
       def('plane', ['face', 'offset', 'x', 'y', 'z', 'flip'], (a, node) => {
         const axes = ['x', 'y', 'z'].filter(k => a[k] != null), off = a.offset == null ? 0 : num(a.offset, node);
@@ -2168,6 +2396,32 @@ function createKernel() {
       return B;
     }
 
+    // pairs of bodies that share volume; the material of a thread hole is filled by its screw, so it does not count
+    function clashes(list) {
+      const out = [];
+      for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+        const a = list[i].solid, b = list[j].solid;
+        if (!a.shape || !b.shape || !boxesMeet(a, b)) continue;
+        const key = a.key + b.key;
+        let v = overlaps.get(key);
+        if (v == null) {
+          let c = G.bool('intersect', a.shape, b.shape);
+          v = G.volume(c);
+          if (v > 1e-3) for (const l of a.leaves.concat(b.leaves)) {
+            const t = l.sign < 0 && l.feature && l.feature.thread;
+            if (!t) continue;
+            const L = t.depth == null ? 2000 : t.depth, cyl = G.cyl(t.d / 2 + 0.01, L + 1, -L), w = G.transform(cyl, l.M), r = G.bool('diff', c, w);
+            del(cyl, w, c); c = r;
+          }
+          v = G.volume(c); del(c);
+          if (v < 1e-3) v = 0; // touching faces
+          overlaps.set(key, v); if (overlaps.size > 3000) overlaps.delete(overlaps.keys().next().value);
+        }
+        if (v) out.push({ a: list[i].name, b: list[j].name, volume: v });
+      }
+      return out;
+    }
+
     function drillShape(d, depth, tip, ch) {
       const r = d / 2;
       let s = G.cyl(r, depth + 1, -depth);
@@ -2184,7 +2438,7 @@ function createKernel() {
     for (const st of ast.body) {
       if (opts.sketchOnly != null && res.sketches.some(x => x.s === opts.sketchOnly)) break; // fast answer while a sketch is dragged
       try {
-        if (opts.sketchOnly != null && st.k !== 'param' && st.k !== 'let' && st.k !== 'fn' && !(st.s <= opts.sketchOnly && st.e > opts.sketchOnly)) continue;
+        if (opts.sketchOnly != null && !['param', 'let', 'fn', 'use'].includes(st.k) && !(st.s <= opts.sketchOnly && st.e > opts.sketchOnly)) continue;
         if (st.k === 'param') {
           let v = evalNode(st.v, env);
           let range = null;
@@ -2204,7 +2458,10 @@ function createKernel() {
           res.meta[st.name] = typeof v === 'number' ? K.formatNum(v) : String(v);
           res.metaNodes[st.name] = st;
         } else if (st.k === 'fn') {
-          env.vars.set(st.name, new Fn(st.name, st.params, st.body, env));
+          env.vars.set(st.name, makeFn(st, env));
+        } else if (st.k === 'use') {
+          env.vars.set(st.name, loadDoc(st.doc, st.docNode));
+          res.uses.push(st.doc);
         } else if (st.k === 'section' || st.k === 'detail') {
           const v = evalNode(st.v, env), list = st.k === 'section' ? res.sections : res.details;
           if (st.k === 'section' && !(v instanceof Plane)) throw RunErr(`section braucht eine Ebene, z. B. plane(y=25), gefunden: ${typeName(v)}`, st.v);
@@ -2218,20 +2475,28 @@ function createKernel() {
           const cmp = st.v.k === 'bin' && ['<', '>', '<=', '>=', '==', '!='].includes(st.v.op), got = cmp ? show(evalNode(st.v.a, env)) : null;
           res.checks.push({ name: st.name, ok: v, stmt: st });
           if (v) res.notes.push({ s: st.s, e: st.e, text: `✓ „${st.name}“ erfüllt` + (got ? ` (${got})` : '') });
-          else res.warnings.push({ s: st.s, e: st.e, msg: `Prüfung „${st.name}“ nicht erfüllt` + (got ? `: ${got} statt ${st.v.op} ${show(evalNode(st.v.b, env))}` : '') });
+          else {
+            const pairs = /\bclash\s*\(/.test(src.slice(st.v.s, st.v.e)) && res.clashes ? res.clashes.map(c => `${c.a} – ${c.b}`) : [];
+            res.warnings.push({ s: st.s, e: st.e, msg: `Prüfung „${st.name}“ nicht erfüllt` + (got ? `: ${got} statt ${st.v.op} ${show(evalNode(st.v.b, env))}` : '') + (pairs.length ? ` (${pairs.slice(0, 4).join(', ')}${pairs.length > 4 ? ', …' : ''})` : '') });
+          }
         } else if (st.k === 'part' || st.k === 'expr') {
-          let v = evalNode(st.v, env);
-          if (Array.isArray(v) && v.length && v.flat(Infinity).every(x => x instanceof Solid)) v = unionAll(v, st);
+          let v = evalNode(st.v, env), count = 1, sid = null;
+          if (Array.isArray(v) && v.length && v.flat(Infinity).every(x => x instanceof Solid)) {
+            // several equal bodies count as that many pieces in the parts list
+            const all = v.flat(Infinity);
+            if (all.every(x => x.sid && all[0].sid && x.sid.id === all[0].sid.id)) { count = all.length; sid = all[0].sid; }
+            v = unionAll(v, st);
+          }
           if (!(v instanceof Solid)) {
             if (st.k === 'part') throw RunErr(`Teil braucht einen Körper, gefunden: ${typeName(v)}`, st.v);
             res.notes.push({ s: st.s, e: st.e, text: '= ' + show(v) });
             continue;
           }
           partNo++;
-          res.parts.push({ name: st.k === 'part' ? st.name : (v.attrs.name || `Teil ${partNo}`), stmt: st, solid: v, attrs: v.attrs });
+          res.parts.push({ name: st.k === 'part' ? st.name : (v.attrs.name || `Teil ${partNo}`), stmt: st, solid: v, attrs: v.attrs, count, sid: (sid || v.sid || { id: v.key }).id });
         }
       } catch (e) {
-        if (st.k === 'let' || st.k === 'param') failed.add(st.name);
+        if (['let', 'param', 'use', 'part'].includes(st.k)) failed.add((st.k === 'part' ? 'part ' : '') + st.name);
         if (e.quiet) continue; // already reported
         if (!e.p3s) { e.s = st.s; e.e = st.e; }
         res.errors.push({ msg: e.message, s: e.s, e: e.e, fix: e.fix || null });
@@ -2239,6 +2504,7 @@ function createKernel() {
     }
     res.paramDefs = paramDefs;
     res.env = env;
+    if (opts.module) { if (opts.probe) res.clashes = clashes(res.parts); return res; } // used document or probe: no meshes
     // finalize parts: meshes, leaves. Cached leaves may hold nodes of an older AST with identical
     // spans; remap them so parent links are current.
     const callMap = new Map();
@@ -2259,6 +2525,7 @@ function createKernel() {
       part.material = part.attrs.material || null;
       part.density = mat ? mat.rho : null;
       part.leaves = [];
+      part.frames = s.names ? [...s.names.vars].filter(([, v]) => v instanceof Face).map(([name]) => ({ name, frame: namedValue(s, name).frame })) : [];
       for (const l of s.leaves) {
         let id = leafIndex.get(l);
         if (id == null) {
@@ -2318,7 +2585,8 @@ function show(v) {
   if (v instanceof Profile && v.open) return `Skizze (${v.open})`;
   if (v instanceof Profile) return `Querschnitt (${v.contours.length > 1 ? v.contours.length - 1 + ' Aussparung(en), ' : ''}Fläche ${K.formatNum(v.area(), 2)} mm²)`;
   if (v instanceof Path3) return `Pfad (${v.pts.length} Punkte, Länge ${K.formatNum(v.length(), 2)} mm${v.closed ? ', geschlossen' : ''})`;
-  if (v instanceof Face) return `Fläche (Mitte ${show(v.center)}, Normale ${show(v.normal)})`;
+  if (v instanceof Module) return `Dokument „${v.name}“`;
+  if (v instanceof Face) return `${v.free ? 'Anschlussstelle' : 'Fläche'} (Mitte ${show(v.center)}, Normale ${show(v.normal)})`;
   if (v instanceof Plane) return `Ebene (Punkt ${show(v.p)}, Blick gegen ${show(v.n)})`;
   if (v instanceof Area) return `Bereich (Mitte ${show(v.p)}, Ø ${show(v.d)}, ${show(v.scale)}:1)`;
   if (v instanceof Solid) return 'Körper';
@@ -2477,13 +2745,16 @@ K.sectionPart = function (part, plane) {
   return r;
 };
 // hidden-line projection (exact): visible and hidden edges as 2D polylines in the view basis (r, u)
+// shape: one body, or a list of bodies that hide each other
 K.hlr = function (shape, d, up, hidden) {
   const z = zone();
   try {
     const r = norm(cross(d, up));
-    try { oc.BRepLib.EncodeRegularity(shape, 1e-6); } catch (e) { /* tangent edges then count as sharp */ }
     const algo = z(new oc.HLRBRep_Algo());
-    algo.Add(shape, 0);
+    for (const s of [shape].flat()) {
+      try { oc.BRepLib.EncodeRegularity(s, 1e-6); } catch (e) { /* tangent edges then count as sharp */ }
+      algo.Add(s, 0);
+    }
     const proj = z(new oc.HLRAlgo_Projector(G.ax2(z, [0, 0, 0], mulS(d, -1), r)));
     algo.Projector(proj); algo.Update(); algo.Hide();
     const ex = z(new oc.HLRBRep_HLRToShape(algo));
@@ -2882,6 +3153,8 @@ K.DOCS = {
   loft: { cat: 'Körper', d: 'Übergangskörper durch zwei oder mehr Querschnitte in verschiedenen Höhen. Jeder Querschnitt ist ein Paar (Querschnitt, Höhe).', sig: ['...'], p: { '...': '(Querschnitt, Höhe)', ruled: 'true: gerade Verbindung statt weichem Verlauf (ab drei Querschnitten)' }, ex: 'loft((rect(40, 30, r=5), 0), (circle(20), 30))' },
   distance: { cat: 'Messen', d: 'Kleinster Abstand zwischen zwei Körpern, Teilen oder Punkten in mm. 0 = Berührung oder Überschneidung.', sig: ['a', 'b'], p: { a: 'Körper, "Teilname" oder Punkt (x, y, z)', b: 'Körper, "Teilname" oder Punkt (x, y, z)' }, ex: 'distance("Deckel", "Gehäuse")' },
   overlap: { cat: 'Messen', d: 'Gemeinsames Volumen zweier Körper oder Teile in mm³. 0 = keine Überschneidung.', sig: ['a', 'b'], p: { a: 'Körper oder "Teilname"', b: 'Körper oder "Teilname"' }, ex: 'overlap("Schraube", "Gehäuse")' },
+  clash: { cat: 'Messen', d: 'Gemeinsames Volumen der Teile vor dieser Zeile in mm³, 0 = keine Kollision. Schrauben in ihren Gewindebohrungen zählen nicht. Ohne Angabe alle Teile.', sig: ['...'], p: { '...': 'Körper oder "Teilnamen", ohne Angabe alle Teile' }, ex: 'check "Kollision" = clash() == 0' },
+  frame: { cat: 'Lage', d: 'Anschlussstelle: Punkt mit Richtung für .join und .from. In einer Funktion benannt, ist sie von außen erreichbar (a.kopf) und wandert mit dem Teil mit.', sig: ['p', 'rot'], p: { p: 'Punkt (x, y, z)', rot: 'Drehung (x, y, z) in Grad; die Achse der Verbindung ist Z' }, ex: 'let kopf = frame((80, 0, 6))' },
   volume: { cat: 'Messen', d: 'Volumen eines Körpers oder Teils in mm³.', sig: ['body'], p: { body: 'Körper oder "Teilname"' }, ex: 'volume("Gehäuse")' },
   plane: { cat: 'Ansicht', d: 'Ebene für section. plane(y=25) schneidet bei y = 25 mit Blick von vorne, x= mit Blick von links, z= mit Blick von oben. Mit einer Fläche: offset mm nach außen, negativ in das Teil hinein.', sig: ['face', 'offset', 'x', 'y', 'z', 'flip'], p: { face: 'Fläche, z. B. k.face(">Z")', offset: 'Abstand von der Fläche (mm), negativ = in das Teil hinein', x: 'Schnitt bei diesem x', y: 'Schnitt bei diesem y', z: 'Schnitt bei diesem z', flip: 'true: von der anderen Seite schauen' }, ex: 'section "A" = plane(y=25)' },
   area: { cat: 'Ansicht', d: 'Kreisförmiger Bereich für detail, in der Zeichnung vergrößert.', sig: ['p', 'd', 'scale', 'view'], p: { p: 'Mitte (x, y, z)', d: 'Durchmesser des Bereichs (mm)', scale: 'Maßstab, 5 = 5:1', view: '"front", "top", "left" oder Name eines Schnitts, sonst automatisch' }, ex: 'detail "X" = area((78, 25, 28), d=12, scale=5)' },
@@ -2941,6 +3214,8 @@ K.METHOD_DOCS = {
   mirror: { d: 'Spiegeln an der Ebene mit dieser Normalen, durch den Ursprung oder durch pivot.', sig: ['x', 'y', 'z', 'pivot'], p: { pivot: 'Punkt auf der Spiegelebene (x, y, z) oder Körper' }, ex: '.mirror(1, 0, 0, pivot=(50, 0, 0))' },
   scale: { d: 'Gleichmäßig skalieren; mit pivot um diesen Punkt.', sig: ['x', 'y', 'z', 'pivot'], p: { pivot: 'fester Punkt (x, y, z) oder Körper, Standard: Ursprung' }, ex: '.scale(2)' },
   from: { d: 'Relativ zu einem anderen Körper platzieren: übernimmt dessen Lage (alle .at/.rot/.mirror, die auf ihn angewendet wurden). Davor stehende .at/.rot wirken im Koordinatensystem des anderen Körpers. Statt eines Körpers geht auch eine Fläche oder der Name eines vorher definierten Teils.', sig: ['ref'], p: { ref: 'Körper (z. B. mit let benannt), Fläche (platte.face(">Z")) oder "Teilname"' }, ex: 'washer(M8).from(b1)' },
+  join: { d: 'Verbinden: setzt die eigene Stelle auf das Ziel. Zwei Flächen liegen aneinander, Anschlussstellen (frame) übereinander. Mit einem param für turn oder slide wird die Verbindung beweglich.', sig: ['own', 'to', 'turn', 'slide', 'flip'], p: { own: 'eigene Stelle: a.kopf, Fläche oder ">Z"', to: 'Ziel: "Teil".face(">Z"), "Teil".kopf oder Körper', turn: 'Drehung um die Achse in Grad', slide: 'Verschiebung entlang der Achse (mm)', flip: 'true: umgedreht' }, ex: '.join("<Z", "Halter".face(">Z"), turn=w)' },
+  bom: { d: 'Angaben für die Stückliste.', sig: ['nr', 'note'], p: { nr: 'Sachnummer', note: 'Bemerkung' }, ex: '.bom(nr="PW-0410")' },
   fillet: { d: 'Kanten runden. Ohne Auswahl alle Kanten; Auswahl: "|Z" = parallel zu Z, ">Z" = Kanten der obersten Fläche, "<Z" = der untersten (X, Y genauso); at=(x, y, z) = die Kante durch diesen Punkt. Exakte Rundungsflächen.', sig: ['r', '...'], p: { r: 'Radius (mm)', '...': 'Kantenauswahl, z. B. "|Z" oder ">Z"', at: 'Punkt auf der Kante (x, y, z)' }, ex: '.fillet(3, "|Z")' },
   chamfer: { d: 'Kanten fasen (45°). Auswahl wie bei .fillet.', sig: ['d', '...'], p: { d: 'Fasenlänge (mm)', '...': 'Kantenauswahl', at: 'Punkt auf der Kante (x, y, z)' }, ex: '.chamfer(1, ">Z")' },
   material: { d: 'Werkstoff (für Masse, Farbe, Schriftfeld).', sig: ['m'], p: { m: 'Werkstoff' }, ex: '.material("S235JR")' },
@@ -2956,10 +3231,63 @@ K.KEYWORD_DOCS = {
   section: 'section "A" = plane(y=25) – Schnitt: in der Zeichnung mit Schraffur, im 3D-Fenster einschaltbar',
   detail: 'detail "X" = area((x, y, z), d=12, scale=5) – vergrößerte Einzelheit in der Zeichnung',
   check: 'check "Name" = BEDINGUNG – warnt, wenn die Bedingung nicht (mehr) stimmt, z. B. distance(a, b) >= 2',
-  fn: 'fn NAME(a, b = 2) = AUSDRUCK – eigene Funktion',
+  fn: 'fn NAME(a, b = 2) = AUSDRUCK – eigene Funktion; mit { … } über mehrere Zeilen, die letzte Zeile ist das Ergebnis, Namen darin sind am Körper erreichbar',
+  use: 'use "Dokument" as NAME – anderes Dokument aus diesem Browser: NAME(L=60) ergibt sein Teil mit anderen Parametern, part="…" wählt eines von mehreren',
+  document: 'document "Name" { … } – eingebettetes Dokument für use, entsteht beim Teilen und Speichern',
   for: 'for i in 0..3: AUSDRUCK – Liste aus Wiederholungen; Körper-Listen gehen direkt mit + und -: „- (for i in 0..3: hole(5).at(10*i, 0))“',
 };
 
+// parts list: equal shapes with the same material and number share a line, standard parts come last
+K.bom = function (res) {
+  const rows = new Map();
+  res.parts.forEach((p, i) => {
+    const norm = p.leaves.length && p.leaves.every(l => l.norm && l.norm.designation === p.leaves[0].norm.designation) ? p.leaves[0].norm : null;
+    const info = p.attrs.bom || {}, key = JSON.stringify([norm ? norm.designation : p.sid, p.material, info.nr || '', info.note || '']);
+    if (!rows.has(key)) rows.set(key, { name: norm ? norm.designation.split(/\s+(?=ISO)/)[0] : p.name, nr: info.nr || (norm ? norm.designation.split(/\s+(?=ISO)/)[1] : ''), note: info.note || '', material: p.material || '', norm: !!norm, qty: 0, mass: null, parts: [] });
+    const row = rows.get(key);
+    row.qty += p.count || 1; row.parts.push(i);
+    if (p.props.mass != null) row.mass = (row.mass || 0) + p.props.mass;
+  });
+  // "Arm unten" and "Arm oben" of the same shape are listed as "Arm"
+  for (const row of rows.values()) if (!row.norm && row.parts.length > 1) {
+    const w = row.parts.map(i => res.parts[i].name.split(/\s+/)); let n = 0;
+    while (n < w[0].length && w.every(x => x[n] === w[0][n])) n++;
+    if (n) row.name = w[0].slice(0, n).join(' ');
+  }
+  return [...rows.values()].sort((a, b) => a.norm - b.norm).map((x, i) => Object.assign({ pos: i + 1 }, x));
+};
+// documents that a script uses and does not contain itself; find(name) → source or null
+const USE = /^[ \t]*use[ \t]+("[^"\n]*"|'[^'\n]*')/gm, DOCUMENT = /^[ \t]*document[ \t]+("[^"\n]*"|'[^'\n]*')[ \t]*\{/gm;
+K.usedDocs = function (src, find) {
+  const out = {}, scan = (text, has) => {
+    const own = new Set([...has, ...[...text.matchAll(DOCUMENT)].map(m => m[1].slice(1, -1))]);
+    for (const m of text.matchAll(USE)) { const n = m[1].slice(1, -1); if (own.has(n) || n in out) continue; const t = find(n); if (t == null) continue; out[n] = t; scan(t, []); }
+  };
+  if (/\buse\b/.test(src)) scan(src, []);
+  return out;
+};
+// script with all used documents inside, for sharing
+K.embedDocs = function (src, docs) {
+  let out = src;
+  for (const [n, t] of Object.entries(docs)) out += `${out.endsWith('\n') ? '' : '\n'}\ndocument ${JSON.stringify(n)} {\n${t.replace(/\s+$/, '')}\n}\n`;
+  const count = a => a.body.filter(st => st.k === 'document').length;
+  if (out !== src && count(parse(out)) !== count(parse(src)) + Object.keys(docs).length) throw new Error('Ein verwendetes Dokument hat Klammerfehler und lässt sich nicht einbetten');
+  return out;
+};
+// turn or slide of a .join in the chain of an element
+K.joinEdit = function (res, entry, name, value) {
+  const n = entry.argNodes[name];
+  if (n) return numericEdit(res, n.v, value - entry.args[name], entry.args[name]);
+  return { edits: [{ s: entry.node.rp, e: entry.node.rp, text: `, ${name}=${K.formatNum(value, 3)}` }] };
+};
+// connect two faces: part gets .join(own face, target face). own/target: ">Z" or point on the face
+K.joinFacesEdit = function (res, part, own, target, to) {
+  const v = part.stmt.v, src = nodeText(res.src, v), pt = p => `(${p.map(x => K.formatNum(x, 3)).join(', ')})`, simple = ['call', 'id', 'paren'].includes(v.k);
+  const face = x => typeof x === 'string' ? `face("${x}")` : `face(at=${pt(x)})`, goal = `${JSON.stringify(target.name)}.${face(to)}`;
+  if (typeof own === 'string') return { edits: [{ s: v.s, e: v.s, text: simple ? '' : '(' }, { s: v.e, e: v.e, text: `${simple ? '' : ')'}.join("${own}", ${goal})` }].filter(e => e.text) };
+  const vars = res.env.vars; let i = 1; while (vars.has('teil' + i)) i++;
+  return { edits: [{ s: v.s, e: v.e, text: `(let teil${i} = (${src})).join(teil${i}.${face(own)}, ${goal})` }] };
+};
 K.createKernel = createKernel;
 K.show = show;
 // ── values as plain data, to send them to another thread. Bodies are reduced to their key
@@ -2967,7 +3295,7 @@ K.packValue = function pack(v) {
   if (v == null || typeof v !== 'object') return v;
   if (Array.isArray(v)) return v.map(pack);
   if (v instanceof Solid) return { $: 'Solid', key: v.key };
-  if (v instanceof Fn || v instanceof Builtin) return { $: 'Fn', name: v.name };
+  if (v instanceof Fn || v instanceof Builtin || v instanceof Module) return { $: 'Fn', name: v.name };
   if (v instanceof Tol) return { $: 'Tol', v: v.v, code: v.code, lo: v.lo, hi: v.hi };
   if (v instanceof Thread) return { $: 'Thread', name: v.name };
   if (v instanceof Profile) return { $: 'Profile', exact: v.exact, open: v.open };

@@ -63,6 +63,7 @@ async function test(name, fn) {
       lagerbock: [115044.147749], verbindung: [17363.827488, 13891.06199, 233.030777, 2445.115132, 653.431113], welle: [30282.614034],
       halter: [25719.643374], rohr: [43667.046161, 107137.687141, 107137.687141], feder: [1189.740273], neu: [24000],
       gehaeuse: [22811.986452, 18243.088465], hebel: [21472.763631],
+      schwenkarm: [26217.341103, 13634.19413, 13634.19413, 233.030777, 2193.78772, 233.030777, 2193.78772, 653.431113],
     };
     for (const [name, volumes] of Object.entries(expected)) {
       const r = run(EXAMPLES[name]);
@@ -195,7 +196,7 @@ async function test(name, fn) {
     const v = e => run(`part "a" = box(10)\npart "b" = box(10).at(15, 0, 0)\nlet r = ${e}`).env.vars.get('r');
     near(v('distance("a", "b")'), 5); near(v('distance("a", (5, 5, 20))'), 10); near(v('distance((0, 0, 0), (3, 4, 0))'), 5);
     near(v('overlap("a", box(10).at(5, 0, 0))'), 500); assert.strictEqual(v('overlap("a", "b")'), 0); near(v('volume("a")'), 1000);
-    assert.match(kernel.run('let r = distance("x", "y")').errors[0].msg, /gibt es/);
+    assert.match(kernel.run('let r = distance("x", "y")').errors[0].msg, /Kein Teil „x“/);
   });
   await test('check warns only when the condition fails', () => {
     const src = d => `part "a" = box(10)\npart "b" = box(10).at(${d}, 0, 0)\ncheck "gap" = distance("a", "b") >= 2`;
@@ -295,6 +296,68 @@ part "Hebel" = extrude(k, 8)`;
     const r = kernel.run(src, { sketchOnly: at, hold: [2] });
     assert.deepStrictEqual(r.sketches[0].points[2], [50, 33]); assert.strictEqual(r.parts.length, 0);
   });
+  // ── modules and assemblies
+  const problems = (src, opts) => kernel.run(src, opts).errors.map(e => e.msg).join(' / ');
+  const ANGLE = 'param L = 40 in 20..100\nparam t = 5\nlet top = frame((0, 0, t))\nfn rib(h) = box(5, 5, h)\npart "Angle" = box(L, 20, t)\n';
+  const runDocs = (src, docs) => { const r = kernel.run(src, { docs }); assert.deepStrictEqual(r.errors.map(e => e.msg), []); return r; };
+  const min = p => p.props.bbox.min, max = p => p.props.bbox.max;
+  await test('function with several lines, its names move with the body', () => {
+    const r = run('fn arm(L) {\n  let tip = frame((L, 0, 6))\n  let q = 2\n  box(L, 10, 6)\n}\nlet a = arm(50).at(100, 0, 0)\nlet b = a.fillet(1, "|Z").rot(0, 0, 90)\nlet q = a.q\npart "A" = a\npart "P" = box(1).from("A".tip)\npart "Q" = box(1, 1, 1).from(b.tip)');
+    assert.strictEqual(r.env.vars.get('q'), 2);
+    same(min(r.parts[1]), [150, 0, 6], 1e-6); same(min(r.parts[2]), [-1, 150, 6], 1e-6);
+    assert.match(problems('fn f(a) {\n  box(a)\n}\nf(3).tipp'), /tipp/);
+    assert.notStrictEqual(problems('fn f(a) {\n  let b = a\n}\nf(3)'), '');
+  });
+  await test('use, document and module stay usable as names', () => near(volume('let use = 3\nlet document = 4\nbox(use, document, 1)'), 12));
+  await test('join: faces meet, frames align, turn and slide', () => {
+    const base = 'part "A" = box(40, 40, 20)\nlet b = box(10, 10, 5)\n';
+    let p = run(base + 'part "B" = b.join(b.face(">Z"), "A".face(">Z"))').parts[1]; same(min(p), [15, 15, 20], 1e-6); same(max(p), [25, 25, 25], 1e-6);
+    p = run(base + 'part "B" = b.join("<X", "A".face(">X"), slide=2)').parts[1]; near(min(p)[0], 42); near(max(p)[0], 52);
+    p = run(base + 'part "B" = box(10, 4, 5).join(frame((0, 0, 0)), frame((0, 0, 50)), turn=90)').parts[1]; same(min(p), [-4, 0, 50], 1e-6); same(max(p), [0, 10, 55], 1e-6);
+  });
+  await test('use: another document with parameters, functions and names', () => {
+    const src = 'use "Angle" as angle\npart "A" = angle(L=60)\npart "B" = angle.rib(9).at(100, 0, 0)\npart "C" = box(3).at(0, 0, 0).from("A".top)';
+    const r = runDocs(src, { Angle: ANGLE });
+    near(r.parts[0].props.volume, 6000); near(r.parts[1].props.volume, 225); near(min(r.parts[2])[2], 5);
+    const embedded = K.embedDocs(src, K.usedDocs(src, n => n === 'Angle' ? ANGLE : null));
+    near(run(embedded).parts[0].props.volume, 6000);
+    assert.deepStrictEqual(K.usedDocs(embedded, () => ANGLE), {});
+  });
+  await test('use: one of several parts', () => {
+    const r = runDocs('use "Two" as two\npart "A" = two(\n  part="Y")', { Two: 'part "X" = box(10)\npart "Y" = box(2)' });
+    near(r.parts[0].props.volume, 8);
+  });
+  await test('use: errors name the document', () => {
+    assert.match(problems('use "Nope" as n\nn()'), /Nope/);
+    assert.match(problems('use "Angle" as w\npart "a" = w(Q=3)', { docs: { Angle: ANGLE } }), /Q/);
+    assert.match(problems('use "W" as w\npart "a" = w()', { docs: { W: 'param L = 5\n\npart "x" = box(L-3)\nbogus(1)' } }), /W.*4|4.*W/);
+    assert.notStrictEqual(problems('use "A" as a\na()', { docs: { A: 'use "B" as b\npart "x" = b()', B: 'use "A" as a\npart "x" = a()' } }), '');
+  });
+  await test('clash: common volume of the parts, screws in their threads do not count', () => {
+    const v = src => run(src).env.vars.get('v');
+    near(v('part "A" = box(10)\npart "B" = box(10).at(5, 0, 0)\npart "C" = box(10).at(50, 0, 0)\nlet v = clash()'), 500);
+    const plate = 'part "P" = box(40, 40, 20) - thread(M8, 15).at(20, 20, 20)\n';
+    near(v(plate + 'part "S" = screw(M8, 12).at(20, 20, 20)\nlet v = clash()'), 0);
+    assert.ok(v(plate + 'part "S" = screw(M8, 25).at(20, 20, 20)\nlet v = clash()') > 1);
+  });
+  await test('parts list counts equal parts', () => {
+    const rows = K.bom(run('part "S" = screw(M6, 20).at((0, 0, 0), (30, 0, 0))\npart "T" = screw(M6, 20).rot(0, 40, 0).at(0, 50, 0)\npart "Arm 1" = (box(5, 6, 7) - box(1)).at(0, 99, 0).bom(nr="X-1")\npart "Arm 2" = (box(5, 6, 7) - box(1)).rot(0, 0, 30).at(0, 150, 0).bom(nr="X-1")\npart "M" = (box(5, 6, 7) - box(1)).mirror(1, 0, 0)'));
+    // standard parts come last
+    assert.deepStrictEqual(rows.map(r => [r.qty, r.name]), [[2, 'Arm'], [1, 'M'], [3, 'Zylinderschraube']]);
+    assert.strictEqual(rows[0].nr, 'X-1'); assert.match(rows[2].nr, /ISO 4762/);
+  });
+  await test('moving a slider through its range finds the clash', async () => {
+    const geo = SERVICE.createClient(SERVICE.localCall(SERVICE.createService()));
+    const probe = w1 => geo.call('probe', { src: EXAMPLES.schwenkarm, docs: {}, params: { w1 } });
+    const free = await probe(30), bad = await probe(-90);
+    assert.deepStrictEqual([free.errors, free.failed, free.clashes.length], [[], [], 0]);
+    assert.deepStrictEqual(bad.failed, ['Kollision']); assert.ok(bad.clashes.length > 0);
+  });
+  await test('assembly drawing with item numbers and parts list', () => {
+    const r = run(EXAMPLES.schwenkarm), svg = String(D.toSVG(D.make(r, D.ASSEMBLY, { sheet: 'auto', scale: 'auto', hidden: false, iso: true, dims: true })));
+    for (const t of ['Baugruppenzeichnung', 'Benennung', 'Zylinderschraube', 'PW-0402']) assert.ok(svg.includes(t), t);
+  });
+
   await test('service: same results as the kernel, unchanged meshes are sent once', async () => {
     const geo = SERVICE.createClient(SERVICE.localCall(SERVICE.createService()));
     for (const src of [EXAMPLES.hebel, EXAMPLES.verbindung]) {

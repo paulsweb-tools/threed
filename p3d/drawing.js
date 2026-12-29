@@ -469,9 +469,9 @@ const hlrKey = (sk, d, up, hidden) => sk + '|' + d.map(x => x.toFixed(6)).join('
 // section(part, plane) → Promise of the cut part, if the shapes are not available here either.
 D.makeAsync = async function (res, partIdx, opts, compute, cache, section) {
   cache = cache || new Map();
-  const part = res.parts[partIdx];
+  const part = partIdx === D.ASSEMBLY ? D.assembly(res) : res.parts[partIdx];
   if (!part) return null;
-  if (section) {
+  if (section && partIdx !== D.ASSEMBLY) {
     const cuts = new Map(await Promise.all((res.sections || []).map(async s => [s.value, await section(part, s.value)])));
     opts = Object.assign({}, opts, { cut: (p, plane) => cuts.get(plane) });
   }
@@ -493,11 +493,94 @@ D.makeAsync = async function (res, partIdx, opts, compute, cache, section) {
   return D.make(res, partIdx, opts);
 };
 
+// ───────────────────── assembly drawing: parts list (ISO 7573) and item references (ISO 6433) ─────────────────────
+D.ASSEMBLY = -1; // instead of a part index
+const BOM_ROW = 6;
+D.assembly = function (res) {
+  if (!res.parts.length) return null;
+  const P = res.parts, min = [0, 1, 2].map(i => Math.min(...P.map(p => p.props.bbox.min[i]))), max = [0, 1, 2].map(i => Math.max(...P.map(p => p.props.bbox.max[i])));
+  const keys = P.map(p => p.solid.key), mass = P.every(p => p.props.mass != null) ? P.reduce((a, p) => a + p.props.mass, 0) : null;
+  return { name: 'Baugruppe', shape: P[0].shape.part ? { all: keys } : P.map(p => p.shape), solid: { key: 'all:' + keys.join() }, leaves: [], material: null, props: { bbox: { min, max }, mass } };
+};
+function partsList(S, W, bom) {
+  const x0 = W - 10 - 180, y0 = 10 + 36 + 2, cols = [['Pos.', 12], ['Menge', 14], ['Benennung', 54], ['Sachnummer / Norm', 56], ['Werkstoff', 22], ['Bemerkung', 22]];
+  const top = y0 + (bom.length + 1) * BOM_ROW;
+  S.rect(x0, y0, 180, top - y0, LW.wide, 'RAHMEN');
+  let x = x0;
+  // text that is too long gets smaller, then shorter
+  const cell = (cx, w, y, text, h) => { let t = String(text), s = h; while (s > 1.8 && textWidth(t, s) * 1.15 > w - 2) s -= 0.1; while (t.length > 1 && textWidth(t, s) * 1.15 > w - 2) t = t.slice(0, -2) + '…'; S.text(cx + 1, y + 1.7, t, s); };
+  cols.forEach(([label, w], c) => {
+    if (c) S.line(x, y0, x, top, LW.narrow, 'solid', 'RAHMEN');
+    cell(x, w, y0, label, 2.5); // read upwards, the heading is at the bottom
+    bom.forEach((r, i) => cell(x, w, y0 + (i + 1) * BOM_ROW, [r.pos, r.qty, r.name, r.nr, r.material, r.note][c], 2.8));
+    x += w;
+  });
+  for (let i = 1; i <= bom.length; i++) S.line(x0, y0 + i * BOM_ROW, x0 + 180, y0 + i * BOM_ROW, i === 1 ? LW.wide : LW.narrow, 'solid', 'RAHMEN');
+}
+// one numbered circle per line of the parts list, in the first view that shows one of its parts
+function balloons(S, res, bom, views, toSheet, vbox, warnings) {
+  const R = 4, KS = ['front', 'top', 'left'], sets = {}, where = { front: [], top: [], left: [] };
+  const project = k => sets[k] || (sets[k] = res.parts.map(p => {
+    const B = views[k].B, m = p.mesh, n = m.pos.length / 3, q = new Float64Array(n * 3);
+    for (let i = 0; i < n; i++) { const v = [m.pos[i * 3], m.pos[i * 3 + 1], m.pos[i * 3 + 2]]; q[i * 3] = dot(v, B.r); q[i * 3 + 1] = dot(v, B.u); q[i * 3 + 2] = dot(v, B.d); }
+    return { q, tri: m.tri };
+  }));
+  // depth of a part at (u, v), nearest triangle
+  const depthAt = ({ q, tri }, u, v) => {
+    let best = Infinity;
+    for (let t = 0; t < tri.length; t += 3) {
+      const a = tri[t] * 3, b = tri[t + 1] * 3, c = tri[t + 2] * 3, x1 = q[a] - u, x2 = q[b] - u, x3 = q[c] - u, y1 = q[a + 1] - v, y2 = q[b + 1] - v, y3 = q[c + 1] - v;
+      if ((x1 > 0 && x2 > 0 && x3 > 0) || (x1 < 0 && x2 < 0 && x3 < 0) || (y1 > 0 && y2 > 0 && y3 > 0) || (y1 < 0 && y2 < 0 && y3 < 0)) continue;
+      const w1 = x2 * y3 - x3 * y2, w2 = x3 * y1 - x1 * y3, w3 = x1 * y2 - x2 * y1, A = w1 + w2 + w3;
+      if (Math.abs(A) < 1e-12 || !((w1 >= 0 && w2 >= 0 && w3 >= 0) || (w1 <= 0 && w2 <= 0 && w3 <= 0))) continue;
+      best = Math.min(best, (w1 * q[a + 2] + w2 * q[b + 2] + w3 * q[c + 2]) / A);
+    }
+    return best;
+  };
+  const spot = (k, i) => { // point on the largest visible triangle of part i
+    const all = project(k), { q, tri } = all[i], list = [];
+    for (let t = 0; t < tri.length; t += 3) {
+      const a = tri[t] * 3, b = tri[t + 1] * 3, c = tri[t + 2] * 3, A = Math.abs((q[b] - q[a]) * (q[c + 1] - q[a + 1]) - (q[c] - q[a]) * (q[b + 1] - q[a + 1]));
+      if (A > 1e-9) list.push([A, (q[a] + q[b] + q[c]) / 3, (q[a + 1] + q[b + 1] + q[c + 1]) / 3, (q[a + 2] + q[b + 2] + q[c + 2]) / 3]);
+    }
+    list.sort((x, y) => y[0] - x[0]);
+    for (const [, u, v, d] of list.slice(0, 80)) if (all.every(o => depthAt(o, u, v) > d - 1e-3)) return [u, v];
+    return null;
+  };
+  for (const row of bom) {
+    // the view with the shortest line to its number, crowded views count as farther away
+    let hit = null;
+    for (const k of KS) for (const i of row.parts) {
+      const q = spot(k, i); if (!q) continue;
+      const p = toSheet(k, q[0], q[1]), b = vbox(k), d = (k === 'top' ? p[1] - b.y0 : b.y1 - p[1]) + 9 * where[k].length;
+      if (!hit || d < hit.d) hit = { k, p, d };
+    }
+    if (hit) where[hit.k].push({ row, p: hit.p });
+    else warnings.push(`Pos. ${row.pos} „${row.name}“ ist in keiner Ansicht sichtbar.`);
+  }
+  for (const k of KS) {
+    const list = where[k].sort((a, b) => a.p[0] - b.p[0]), box = vbox(k);
+    if (!list.length) continue;
+    // in a row above (front, left) or below (top) the view, in the order of the parts
+    const y = k === 'top' ? box.y0 - 10 : box.y1 + 9, step = 2 * R + 3, xs = list.map(e => e.p[0] + 4);
+    for (let i = 1; i < xs.length; i++) xs[i] = Math.max(xs[i], xs[i - 1] + step);
+    const shift = Math.max(0, xs[xs.length - 1] - Math.max(box.x1 + 14, box.x0 + step * (xs.length - 1)));
+    list.forEach(({ row, p }, i) => {
+      const x = xs[i] - shift, dx = p[0] - x, dy = p[1] - y, L = Math.hypot(dx, dy) || 1;
+      S.line(x + dx / L * R, y + dy / L * R, p[0], p[1]);
+      S.circle(p[0], p[1], 0.5, 0.5);
+      S.circle(x, y, R, LW.narrow);
+      S.text(x, y - 1.7, String(row.pos), 3.5, { a: 'c' });
+    });
+  }
+}
+
 D.make = function (res, partIdx, opts) {
   opts = Object.assign({ sheet: 'auto', scale: 'auto', hidden: true, iso: true, dims: true }, opts || {});
-  const part = res.parts[partIdx];
+  const asm = partIdx === D.ASSEMBLY, part = asm ? D.assembly(res) : res.parts[partIdx];
   if (!part) return null;
-  const mesh = part.mesh;
+  const bom = asm ? K.bom(res) : null;
+  if (asm) res = Object.assign({}, res, { sections: [], details: [] });
   const bb = part.props.bbox;
   const size = [bb.max[0] - bb.min[0], bb.max[1] - bb.min[1], bb.max[2] - bb.min[2]];
   const views = {};
@@ -505,7 +588,7 @@ D.make = function (res, partIdx, opts) {
   if (opts.iso) views.iso = projectView(part, D.VIEWS.iso, { hidden: false, hlr: opts.hlr });
   const ext = k => views[k] ? [views[k].bbox.umax - views[k].bbox.umin, views[k].bbox.vmax - views[k].bbox.vmin] : [0, 0];
   // turned part (Drehteil): a revolve body whose axis lies in the front view plane → front + end view only
-  const rev = part.leaves.find(l => l.kind === 'revolve' && l.sign > 0);
+  const rev = part.leaves.find(l => (l.orig || l.kind) === 'revolve' && l.sign > 0);
   let turned = null;
   if (rev) { const ax = norm(K.M4.applyDir(rev.M, [0, 0, 1])); if (Math.abs(ax[1]) < 1e-6) turned = { leaf: rev, ax }; }
   const VIEWS3 = turned ? ['front', 'left'] : ['front', 'top', 'left'];
@@ -539,13 +622,18 @@ D.make = function (res, partIdx, opts) {
   const extras = s => secs.map(V => ({ V, w: (V.bbox.umax - V.bbox.umin) * s + 24, h: (V.bbox.vmax - V.bbox.vmin) * s + 26 }))
     .concat(details.map(d => ({ d, w: 2 * d.r * d.det.value.scale + 4, h: 2 * d.r * d.det.value.scale + 10 })));
   // margins needed around the view block (sheet mm)
-  const mL = 30, mT = 24, gap = 24, mB = 22;
+  const mL = 30, mT = asm ? 28 : 24, gap = 24, mB = 22;
   const tryLayout = (sheetName, s) => {
     const [W, H] = D.SHEETS[sheetName];
-    const areaX0 = 20 + 4, areaX1 = W - 10 - 4, areaY0 = 10 + 36 + 6, areaY1 = H - 10 - 4;
+    const areaX0 = 20 + 4, areaX1 = W - 10 - 4, areaY0 = 10 + 36 + 6 + (bom ? bom.length * BOM_ROW + BOM_ROW + 2 : 0), areaY1 = H - 10 - 4;
     const ex = extras(s), pack = packColumns(ex, areaY1 - areaY0, 6), bw0 = mL + Wf * s + gap + Wl * s + 6;
     const bw = bw0 + (ex.length ? gap - 6 + (pack ? pack.w : 1e9) : 0);
     const bh = mT + Hf * s + (turned ? 12 : gap + Ht * s) + mB;
+    if (bom && bh > areaY1 - areaY0) {
+      // front and left view above the parts list, top view beside it
+      const low = 10 + 4, x1 = areaX0 + mL + Wf * s + 14, y1 = areaY1 - mT - Hf * s;
+      if (bw <= areaX1 - areaX0 && bh <= areaY1 - low && x1 <= W - 10 - 180 - 4 && y1 >= areaY0 + 4) return { ok: true, W, H, bw: areaX1 - areaX0, bh: areaY1 - low, areaX0, areaX1, areaY0: low, floor: areaY0, areaY1, s, ex, pack, bw0: areaX1 - areaX0 };
+    }
     return { ok: bw <= areaX1 - areaX0 && bh <= areaY1 - areaY0, W, H, bw, bh, areaX0, areaX1, areaY0, areaY1, s, ex, pack, bw0 };
   };
   let lay = null, scaleSel = null;
@@ -567,7 +655,8 @@ D.make = function (res, partIdx, opts) {
   const S = new Sheet();
   frame(S, lay.W, lay.H);
   const meta = Object.assign({}, res.meta);
-  if (res.parts.length > 1 && !meta.titelFest) meta.titel = (meta.titel ? meta.titel + ' – ' : '') + part.name;
+  if (asm) meta.dokumentart = 'Baugruppenzeichnung';
+  if (!asm && res.parts.length > 1 && !meta.titelFest) meta.titel = (meta.titel ? meta.titel + ' – ' : '') + part.name;
   const mat = part.material ? K.NORM.MATERIALS[part.material] : null;
   const info = {
     scaleText: `${scaleSel[0]}:${scaleSel[1]}`,
@@ -576,7 +665,7 @@ D.make = function (res, partIdx, opts) {
   };
   const tb = titleBlock(S, lay.W, meta, info);
   // place block centred in area
-  const bx = lay.areaX0 + (lay.areaX1 - lay.areaX0 - lay.bw) / 2, by = lay.areaY0 + (lay.areaY1 - lay.areaY0 - lay.bh) / 2;
+  const bx = lay.areaX0 + (lay.areaX1 - lay.areaX0 - lay.bw) / 2, by = lay.areaY0 + (lay.areaY1 - lay.areaY0 - lay.bh) / 2 + (lay.floor ? lay.areaY1 - lay.areaY0 - mT - Hf * s - gap - Ht * s - mB : 0);
   const frontO = [bx + mL, by + mB + (turned ? 12 : Ht * s + gap)];                 // bottom-left of front view
   const topO = [frontO[0], by + mB];                                  // bottom-left of top view
   const leftO = [frontO[0] + Wf * s + gap, frontO[1]];
@@ -651,7 +740,7 @@ D.make = function (res, partIdx, opts) {
     const fb = views.front.bbox, tbb = views.top.bbox;
     const F = (k, u, v) => toSheet(k, u, v);
     // overall width above front view, height left of front view
-    dimLinear(S, F('front', fb.umin, fb.vmax), F('front', fb.umax, fb.vmax), 1, 8, K.fmtDE(size[0]));
+    dimLinear(S, F('front', fb.umin, fb.vmax), F('front', fb.umax, fb.vmax), 1, asm ? 17 : 8, K.fmtDE(size[0]));
     if (!turned) dimLinear(S, F('front', fb.umin, fb.vmin), F('front', fb.umin, fb.vmax), 1, 8, K.fmtDE(size[2]));
     // main hole view: the one where most holes are seen along their axis → running dimensions
     let hv = 'top', best = -1;
@@ -751,8 +840,8 @@ D.make = function (res, partIdx, opts) {
     const [Wi, Hi] = ext('iso');
     const cands = [[leftO[0], Math.min(frontO[1] - gap / 2, isoMaxY)], [Math.max(leftO[0], isoMinX), frontO[1] - gap / 2]];
     let cx0 = 0, cy1 = 0, bestF = -1;
-    for (const [x0c, y1c] of cands) { const f = Math.min(((lay.ex.length ? bx + lay.bw0 : lay.areaX1) - x0c - 4) / Math.max(Wi, 1e-9), (y1c - lay.areaY0 - 6) / Math.max(Hi, 1e-9)); if (f > bestF) { bestF = f; cx0 = x0c; cy1 = y1c; } }
-    const cx1 = lay.ex.length ? bx + lay.bw0 : lay.areaX1, cy0 = lay.areaY0;
+    for (const [x0c, y1c] of cands) { const f = Math.min(((lay.ex.length ? bx + lay.bw0 : lay.areaX1) - x0c - 4) / Math.max(Wi, 1e-9), (y1c - (lay.floor || lay.areaY0) - 6) / Math.max(Hi, 1e-9)); if (f > bestF) { bestF = f; cx0 = x0c; cy1 = y1c; } }
+    const cx1 = lay.ex.length ? bx + lay.bw0 : lay.areaX1, cy0 = lay.floor || lay.areaY0;
     const availW = cx1 - cx0 - 4, availH = cy1 - cy0 - 6;
     if (availW > 20 && availH > 20) {
       let si = s;
@@ -810,6 +899,7 @@ D.make = function (res, partIdx, opts) {
       }
     });
   }
+  if (bom) { partsList(S, lay.W, bom); balloons(S, res, bom, views, toSheet, vbox, warnings); }
   // view labels only for the iso view (standard views in method 1 need no labels)
   return { prims: S.p, sheet: { name: sheetName, w: lay.W, h: lay.H }, scale: scaleSel, warnings, part: part.name };
 };
