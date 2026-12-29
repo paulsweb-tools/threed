@@ -117,11 +117,44 @@ main { flex: 1; display: flex; min-height: 0; }
 #cutPad.hidden { display: none; }
 #cutPad button { padding: 4px 8px; font-size: 11px; }
 #cutPad button.on { background: var(--accent); color: #fff; }
-#hint { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; font-size: 12px; color: var(--muted); pointer-events: none; max-width: 80%; text-align: center; }
-#toast { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 6px 14px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 30; max-width: 80%; }
+#hint { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; font-size: 12px; color: var(--muted); pointer-events: none; width: max-content; max-width: 80%; text-align: center; }
+#toast { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 6px 14px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 30; max-width: 80%; }
 #toast.show { opacity: 0.95; }
 #viewWrap.stale #gl { opacity: 0.45; filter: grayscale(1); }
 #viewWrap.stale::after { content: "Skript fehlerhaft – Anzeige zeigt den letzten gültigen Stand"; position: absolute; left: 50%; top: 12px; transform: translateX(-50%); background: var(--err); color: #fff; padding: 4px 12px; border-radius: 8px; font-size: 12px; pointer-events: none; }
+#skWrap { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--view2); }
+#skBar, #skRules { display: flex; gap: 6px; align-items: center; padding: 6px 8px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; font-size: 13px; }
+#skState { flex: 1; min-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #skState.bad { color: var(--err); } #skState.ok { color: var(--ok); }
+#skRules { gap: 4px; padding: 4px 8px; }
+#skRules button { font-size: 12px; padding: 3px 8px; }
+#skRules button:disabled { opacity: .4; }
+#skField { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--view); }
+#skField > svg { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; }
+#skField.drawing > svg { cursor: crosshair !important; }
+#skTools { position: absolute; left: 8px; top: 8px; z-index: 1; display: flex; flex-direction: column; gap: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 4px; box-shadow: 0 2px 10px #0002; }
+#skTools button { width: 38px; height: 38px; padding: 0; display: grid; place-items: center; border-radius: 8px; border-color: transparent; background: none; }
+#skTools button.on { background: var(--accent); color: #fff; }
+#skTools svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+#skHint { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; font-size: 12px; color: var(--muted); pointer-events: none; width: max-content; max-width: 80%; text-align: center; }
+#skField .ask { position: absolute; z-index: 3; display: flex; gap: 4px; align-items: center; background: var(--panel); border: 1px solid var(--accent); border-radius: 8px; padding: 4px; box-shadow: 0 4px 16px #0003; font-size: 12px; }
+#skField .ask input { width: 84px; }
+#skField path { fill: none; }
+#skField .g { stroke: var(--line); stroke-width: .6; opacity: .7; }
+#skField .ax { stroke-width: 1.2; opacity: .8; } #skField .ax.x { stroke: #d64545; } #skField .ax.y { stroke: #2f9e44; }
+#skField .area { fill: var(--accent); fill-opacity: .1; stroke: var(--accent); stroke-width: 2.2; }
+#skField .e { stroke: var(--accent); stroke-width: 2.2; }
+#skField .area.full, #skField .e.full { stroke: var(--text); } #skField .area.full { fill: var(--text); fill-opacity: .07; }
+#skField .e.thin { stroke-width: .8; opacity: .5; }
+#skField .e.aux { stroke-width: 1.2; stroke-dasharray: 12 4 2 4; }
+#skField .e.hov { stroke-width: 4; } #skField .e.sel { stroke: #e8830c; stroke-width: 4; opacity: 1; }
+#skField .p { fill: var(--panel); stroke: var(--text); stroke-width: 1.5; } #skField .p.sel { fill: #e8830c; stroke: #e8830c; } #skField .p.hov { fill: var(--accent); }
+#skField text { font: 12px system-ui, sans-serif; fill: var(--text); pointer-events: none; } #skField .n { fill: var(--muted); font-size: 11px; }
+#skField .dl { stroke: var(--muted); stroke-width: 1; }
+#skField .lab { cursor: pointer; } #skField .lab rect { fill: var(--panel); stroke: var(--line); }
+#skField .lab.sg rect { fill: var(--panel2); } #skField .lab.sg text { fill: var(--ok); }
+#skField .lab:hover rect { stroke: var(--accent); } #skField .lab.sel rect { stroke: #e8830c; stroke-width: 2; }
+#skField .lab.bad rect { stroke: var(--err); stroke-width: 2; } #skField .lab.bad text { fill: var(--err); } #skField .dl.bad { stroke: var(--err); }
+#skField .pre { stroke: #e8830c; stroke-width: 1.5; fill: none; stroke-dasharray: 5 3; }
 #drawWrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--view2); }
 #drawBar { display: flex; gap: 8px; align-items: center; padding: 6px 8px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; font-size: 13px; }
 #drawBar label { display: flex; gap: 4px; align-items: center; }
@@ -207,6 +240,7 @@ html.viewer #edPane, html.viewer #insp, html.viewer #tools, html.viewer .split, 
       <button data-act="ex:halter">Kabelhalter (3D-Druck, Muster)</button>
       <button data-act="ex:rohr">Rohrbogen mit Flanschen (Querschnitt entlang Pfad)</button>
       <button data-act="ex:feder">Druckfeder (Schraubenlinie)</button>
+      <button data-act="ex:hebel">Hebel (Skizze mit Maßen)</button>
       <button data-act="ex:gehaeuse">Gehäuse mit Deckel (Wandstärke, Schnitte)</button>
     </div>
   </div>
@@ -239,6 +273,7 @@ html.viewer #edPane, html.viewer #insp, html.viewer #tools, html.viewer .split, 
   <section id="center">
     <div id="tabs">
       <button id="tModel" class="active">Modell</button>
+      <button id="tSketch" class="editonly">Skizze</button>
       <button id="tDraw">Zeichnung</button>
       <span class="sp"></span>
       <div id="toolOpts" class="editonly"></div>
@@ -254,8 +289,8 @@ html.viewer #edPane, html.viewer #insp, html.viewer #tools, html.viewer .split, 
       </div>
       <div id="cutPad" class="hidden"></div>
       <div id="hint"></div>
-      <div id="toast"></div>
     </div>
+    <div id="skWrap" class="hidden"></div>
     <div id="drawWrap" class="hidden">
       <div id="drawBar">
         <label>Teil <select id="dPart"></select></label>
@@ -270,6 +305,7 @@ html.viewer #edPane, html.viewer #insp, html.viewer #tools, html.viewer .split, 
       <div id="drawMsg" class="hidden"></div>
       <div id="drawView"><div class="paper"></div></div>
     </div>
+    <div id="toast" role="status"></div>
   </section>
   <div class="split editonly" id="splitR" title="Breite ändern"></div>
   <aside id="insp" aria-label="Eigenschaften">
@@ -293,6 +329,7 @@ html.viewer #edPane, html.viewer #insp, html.viewer #tools, html.viewer .split, 
 <script src="sketch.js"></script>
 <script src="kernel.js"></script>
 <script src="service.js"></script>
+<script src="sketch-editor.js"></script>
 <script src="drawing.js"></script>
 <script src="io.js"></script>
 <script>
@@ -314,7 +351,45 @@ if (VIEWER) document.documentElement.classList.add('viewer');
 
 // ───────────────────────────── examples ─────────────────────────────
 const EXAMPLES = {
-  lagerbock: `# p3s 0.3
+  hebel: `# p3s 0.4
+# Hebel – Beispiel für eine Skizze mit Abhängigkeiten und Maßen
+# Tipp: Im Reiter Skizze ein Maß anklicken und ändern.
+meta titel = "Hebel"
+meta sachnummer = "PW-0300"
+meta ersteller = "P. Muster"
+
+param L = 60 in 45..150    # Achsabstand
+param t = 8 in 4..20       # Dicke
+
+let kontur = sketch {
+  M = (0, 0)               # Punkte mit Startwerten
+  N = (58, 3)
+  A = (2, -19)
+  B = (57, -9)
+  C = (60, 12)
+  D = (-1, 21)
+
+  unten = line(A, B)
+  kopf = arc(N, B, C)      # Mitte, Anfang, Ende
+  oben = line(C, D)
+  auge = arc(M, D, A)
+  loch = circle(M, 16)     # Mitte, Durchmesser
+
+  fix(M)                   # Abhängigkeiten
+  horizontal(M, N)
+  tangent(auge, unten, kopf, oben, auge)
+
+  distance(M, N) == L      # Maße
+  radius(auge) == 20
+  radius(kopf) == 10
+  diameter(loch) == 16
+}
+
+part "Hebel" = extrude(kontur, t).material("S235JR")
+  + tube(d=28, di=16, h=6).at(0, 0, t)
+  - thread(M8).at(L, 0, t)
+`,
+  lagerbock: `# p3s 0.4
 # Lagerbock – Beispiel für Pauls 3D
 # Tipp: Bohrung im 3D-Fenster anklicken und an den Pfeilen ziehen.
 meta titel = "Lagerbock"
@@ -336,7 +411,7 @@ part "Lagerbock" = let platte = box(L, B, t, chamfer=1).material("S235JR")
   - cbore(M8).at((12, 12, t), (L - 12, 12, t), (12, B - 12, t), (L - 12, B - 12, t))   # vier Positionen
   - thread(M6, depth=10).at((12 - L/2, 0), (L/2 - 12, 0)).from(platte.face(">Z"))      # ab Mitte der Oberseite
 `,
-  verbindung: `# p3s 0.3
+  verbindung: `# p3s 0.4
 # Schraubverbindung M8 – Baugruppe aus Normteilen
 meta titel = "Schraubverbindung M8"
 meta sachnummer = "PW-0100"
@@ -353,7 +428,7 @@ part "Scheibe" = washer(M8).from(bohrung)
 part "Schraube" = screw(M8, l=30).at(0, 0, M8.washer.h).from(bohrung).material("8.8")
 part "Mutter" = nut(M8).rot(0, 0, 30).at(0, 0, -t1 - t2 - M8.nut.m).from(bohrung).material("8.8")
 `,
-  welle: `# p3s 0.3
+  welle: `# p3s 0.4
 # Antriebswelle – Drehteil aus einem Profil (r, z)
 meta titel = "Antriebswelle"
 meta sachnummer = "PW-0002"
@@ -369,7 +444,7 @@ part "Welle" = revolve((0, 0), (d1/2 - 1, 0), (d1/2, 1), (d1/2, 30), (d2/2, 30),
   - thread(M6, depth=12).rot(0, -90, 0)
   - thread(M5, depth=10).rot(0, 90, 0).at(l, 0, 0)
 `,
-  halter: `# p3s 0.3
+  halter: `# p3s 0.4
 # Kabelhalter für den 3D-Druck – Parameter und Muster
 meta titel = "Kabelhalter"
 meta sachnummer = "PW-0300"
@@ -385,7 +460,7 @@ part "Kabelhalter" = box(laenge, 24, 16, chamfer=1).material("PETG")
   - cbore(M4).at(4, 12, 6)
   - cbore(M4).at(laenge - 4, 12, 6)
 `,
-  rohr: `# p3s 0.3
+  rohr: `# p3s 0.4
 # Rohrbogen mit Flanschen – Querschnitt entlang eines Pfades (sweep)
 meta titel = "Rohrbogen mit Flanschen"
 meta sachnummer = "PW-0400"
@@ -403,7 +478,7 @@ part "Rohrbogen" = sweep(ring(da, da - 2*s), weg).material("1.4301")
 part "Flansch A" = flansch.rot(0, -90, 0).material("1.4301")
 part "Flansch B" = flansch.at(120, 90, 70).material("1.4301")
 `,
-  feder: `# p3s 0.3
+  feder: `# p3s 0.4
 # Druckfeder – Kreisquerschnitt entlang einer Schraubenlinie
 meta titel = "Druckfeder"
 meta sachnummer = "PW-0410"
@@ -415,7 +490,7 @@ param n = 6 in 2..20        # Windungen
 
 part "Feder" = sweep(circle(d), helix(d=Dm, pitch=P, turns=n)).material("C45")
 `,
-  gehaeuse: `# p3s 0.3
+  gehaeuse: `# p3s 0.4
 # Gehäuse mit Deckel – Wandstärke, Schnitte und Prüfung
 # Tipp: Schnitt A im 3D-Fenster einschalten und die Zeichnung ansehen.
 meta titel = "Kleingehäuse"
@@ -440,7 +515,7 @@ detail "X" = area((L - 1, B/2, 1), d=8, scale=4)
 
 check "Deckel passt" = overlap("Deckel", "Gehäuse") == 0
 `,
-  neu: `# p3s 0.3
+  neu: `# p3s 0.4
 meta titel = "Neues Teil"
 
 param L = 60   # Länge
@@ -472,7 +547,7 @@ function tokenize(src) {
   while ((m = TOKRE.exec(src))) {
     let cls = null;
     if (m[1]) cls = 'c-com'; else if (m[2]) cls = 'c-str'; else if (m[3]) cls = 'c-num';
-    else if (m[4]) { const w = m[4]; cls = prevDot ? 'c-mth' : KW.has(w) || (K.VIEW_KEYWORDS.has(w) && /^\s*"/.test(src.slice(TOKRE.lastIndex, TOKRE.lastIndex + 20))) ? 'c-kw' : /^M\d+$/.test(w) ? 'c-thr' : FN.has(w) ? 'c-fn' : null; }
+    else if (m[4]) { const w = m[4]; cls = prevDot ? 'c-mth' : KW.has(w) || (K.VIEW_KEYWORDS.has(w) && /^\s*"/.test(src.slice(TOKRE.lastIndex, TOKRE.lastIndex + 20))) || (w === 'sketch' && /^\s*\{/.test(src.slice(TOKRE.lastIndex, TOKRE.lastIndex + 20))) ? 'c-kw' : /^M\d+$/.test(w) ? 'c-thr' : FN.has(w) || (K.SKETCH_DOCS[w] && src[TOKRE.lastIndex] === '(') ? 'c-fn' : null; }
     else if (m[5]) cls = 'c-op';
     prevDot = !!(m[5] && m[5].endsWith('.'));
     if (cls) out.push({ s: m.index, e: m.index + m[0].length, cls });
@@ -633,6 +708,9 @@ function scanContext(src, pos) {
   }
   return { frames };
 }
+// inside sketch { … } some functions have their own meaning
+function inSketch(src, pos) { const i = src.lastIndexOf('{', pos - 1); return i >= 0 && /\bsketch\s*$/.test(src.slice(0, i)) && !src.slice(i, pos).includes('}'); }
+const fnDoc = (name, src, pos) => (inSketch(src, pos) && K.SKETCH_DOCS[name]) || K.DOCS[name];
 function callContext(src, pos) {
   const ctx = scanContext(src, pos);
   if (ctx.inComment) return null;
@@ -641,7 +719,7 @@ function callContext(src, pos) {
   if (ci < 0) return { ctx };
   const f = ctx.frames[ci];
   const m = /^\s*([A-Za-z_][\w]*)\s*=(?!=)/.exec(src.slice(f.argStart, pos));
-  const doc = f.method ? K.METHOD_DOCS[f.fn] : K.DOCS[f.fn];
+  const doc = f.method ? K.METHOD_DOCS[f.fn] : fnDoc(f.fn, src, pos);
   // point index for point-list functions: one point per argument, or all points in one list
   let point = null;
   if (doc && doc.sig[0] === '...' && !m) point = ctx.frames.length > ci + 2 ? ctx.frames[ci + 1].arg : f.arg;
@@ -756,6 +834,11 @@ function completions(src, pos, force) {
     if (cc && cc.doc) for (const p of (cc.doc.sig[0] === '...' ? Object.keys(cc.doc.p).filter(p => p !== '...') : cc.doc.sig)) list.push({ label: p + '=', insert: p + '=', detail: cc.doc.p[p] || 'Parameter', kind: 'arg' });
     const r = S.good;
     if (r && r.env) for (const [k, v] of r.env.vars) list.push({ label: k, insert: k, detail: K.show(v).slice(0, 60), kind: 'var' });
+    if (inSketch(src, pos)) {
+      const a = src.lastIndexOf('{', pos - 1), b = src.indexOf('}', pos);
+      for (const m of src.slice(a, b < 0 ? src.length : b).matchAll(/([A-Za-z_À-ɏ][\wÀ-ɏ]*)\s*=(?!=)/g)) if (m[1] !== 'aux') list.push({ label: m[1], insert: m[1], detail: 'in dieser Skizze', kind: 'Skizze' });
+      for (const [k, d] of Object.entries(K.SKETCH_DOCS)) list.push({ label: k, insert: k, fn: true, detail: d.d, kind: 'Skizze' });
+    }
     for (const [k, d] of Object.entries(K.DOCS)) list.push({ label: k, insert: k, fn: true, detail: d.d, kind: d.cat });
     for (const [k, d] of Object.entries(K.KEYWORD_DOCS)) list.push({ label: k, insert: k + ' ', detail: d, kind: 'Schlüsselwort' });
     for (const k of Object.keys(K.NORM.METRIC)) list.push({ label: k, insert: k, detail: `Gewinde ${k}, Steigung ${fmtDE(K.NORM.METRIC[k].P)}`, kind: 'Gewinde' });
@@ -833,7 +916,7 @@ function showTip(pos, mx, my) {
   const w = wordAt(src, pos);
   if (w) {
     const t = w.text;
-    const d = w.dot ? K.METHOD_DOCS[t] : K.DOCS[t];
+    const d = w.dot ? K.METHOD_DOCS[t] : fnDoc(t, src, pos);
     if (d) html += sigText(t, d, w.dot, -1, null) + `<div class="dd">${escH(d.d)}</div><div class="ex">Beispiel: <code>${escH(d.ex)}</code></div>`;
     else if (K.KEYWORD_DOCS[t]) html += `<code>${escH(K.KEYWORD_DOCS[t])}</code>`;
     else if (K.NORM.METRIC[t]) { const m = K.NORM.METRIC[t]; html += `<b>${t}</b> Regelgewinde (ISO 261): Steigung ${fmtDE(m.P)} · Kernloch Ø${fmtDE(m.tap)} · Durchgangsloch ${m.clr.map(x => fmtDE(x)).join(' / ')} (fein/mittel/grob, ISO 273) · Schlüsselweite Mutter ${fmtDE(m.nut.s)}<div class="verify">Normwerte prüfen</div>`; }
@@ -917,6 +1000,7 @@ function showResult(res) {
   if (!stale) { uploadMeshes(); updateCut(); renderInspector(); }
   updateStatus();
   if (S.tab === 'draw') scheduleDrawing();
+  if (S.tab === 'sketch' && current) sketcher.refresh();
   if (!S.fitted && res.parts.length) { S.fitted = true; fitView(); }
   requestDraw();
   emit('eval', res);
@@ -978,7 +1062,7 @@ function newDoc(src, demo) { saveLocal(); S.docId = null; S.demo = !!demo; loadS
 function loadSource(src) {
   S.selUid = null; S.sel = null; S.fitted = false;
   H.list = []; H.i = -1;
-  docNo++;
+  docNo++; sketcher.reset();
   if (geo) geo.call('clear');
   setSource(src, { now: true, sel: [0, 0] });
   ta.scrollTop = 0;
@@ -2180,12 +2264,21 @@ async function renderDrawing() {
 })();
 function setTab(t) {
   S.tab = t;
-  $('#tModel').classList.toggle('active', t === 'model'); $('#tDraw').classList.toggle('active', t === 'draw');
-  $('#viewWrap').classList.toggle('hidden', t !== 'model'); $('#drawWrap').classList.toggle('hidden', t !== 'draw');
+  $('#tModel').classList.toggle('active', t === 'model'); $('#tSketch').classList.toggle('active', t === 'sketch'); $('#tDraw').classList.toggle('active', t === 'draw');
+  $('#viewWrap').classList.toggle('hidden', t !== 'model'); $('#skWrap').classList.toggle('hidden', t !== 'sketch'); $('#drawWrap').classList.toggle('hidden', t !== 'draw');
   $('#toolOpts').classList.toggle('hidden', t !== 'model');
-  if (t === 'draw') renderDrawing(); else { resize(); requestDraw(); }
+  if (t === 'sketch') sketcher.show(ta.selectionStart); else sketcher.hide();
+  if (t === 'draw') renderDrawing(); else if (t === 'model') { resize(); requestDraw(); }
 }
-$('#tModel').onclick = () => setTab('model'); $('#tDraw').onclick = () => setTab('draw');
+$('#tModel').onclick = () => setTab('model'); $('#tSketch').onclick = () => setTab('sketch'); $('#tDraw').onclick = () => setTab('draw');
+// sketch editor (sketch-editor.js)
+const whenSettled = () => new Promise(done => { const t0 = Date.now(), t = () => settled() || Date.now() - t0 > 10000 ? done() : setTimeout(t, 15); t(); });
+const sketcher = window.PW3D_SKETCH_EDITOR.create({
+  K, ta, el, toast, text: () => ta.value, result: () => S.res, isSettled: settled, settled: whenSettled,
+  applyEdits: edits => applyEdits(edits, { now: true }), setSource: t => setSource(t, { now: true }),
+  // solve one sketch only; the points in hold stay where they are, if possible
+  runSketch: (src, at, hold) => geo.run(src, { sketchOnly: at, hold }),
+});
 
 // ───────────────────────────── files ─────────────────────────────
 function fileBase() { const r = S.res; return ((r && (r.meta.sachnummer ? r.meta.sachnummer + '_' : '') + (r.meta.titel || (r.parts[0] && r.parts[0].name))) || 'modell').replace(/[^\wäöüÄÖÜß.-]+/g, '_'); }
@@ -2353,6 +2446,23 @@ Tasten: V Auswahl · B Quader · C Zylinder · H Bohrung · G Gewinde · Entf l�
 <pre>part "Platte" = let p = box(L, 40, 10)
   - hole(M6).at((-20, 0), (20, 0)).from(p.face("&gt;Z"))   # bleibt mittig, auch wenn L sich ändert</pre>
 <p><code>.face("&gt;Z")</code> ist die äußerste ebene Fläche in Richtung +Z, <code>"&lt;Z"</code> die in Richtung −Z (X und Y genauso), <code>.face(at=(x, y, z))</code> die Fläche an diesem Punkt, auch schräg. Der Ursprung liegt in der Mitte der Fläche, z zeigt aus dem Material heraus. Von außen gesehen zeigt x nach rechts und y nach oben. Bohrungen und Nuten verschieben die Mitte nicht. Steht der Cursor in <code>.face(…)</code>, zeigt das 3D-Fenster die Achsen. Die Werkzeuge schreiben solche Bezüge selbst, wenn „an Fläche binden“ eingeschaltet ist.</p>
+<h3>Skizze</h3>
+<pre>let kontur = sketch {
+  A = (0, 0)                 # Punkte mit Startwerten
+  B = (58, 2)
+  C = (57, 31)
+  D = (1, 30)
+  unten = line(A, B)
+  line(B, C, D, A)
+  fix(A)                     # Abhängigkeiten
+  horizontal(unten)
+  length(unten) == L         # Maße
+}
+part "Platte" = extrude(kontur, 8)</pre>
+<p>Im Reiter <b>Skizze</b> zeichnest, ziehst und bemaßt du mit der Maus; jeder Schritt steht danach im Skript. Der Löser verschiebt die Startwerte so wenig wie nötig. Fehlende Maße sind erlaubt, Widersprüche werden mit ihren Zeilen gemeldet. Geschlossene Linienzüge bilden den Querschnitt, innere werden zu Löchern, Hilfslinien bekommen <code>aux=true</code>.<br>
+Bogen: <code>arc(M, A, B)</code> läuft gegen den Uhrzeigersinn um M. Abhängigkeiten: <code>fix</code>, <code>horizontal</code>, <code>vertical</code>, <code>parallel</code>, <code>perpendicular</code>, <code>tangent</code>, <code>equal</code>, <code>symmetric</code>, <code>on</code>, <code>round(A, B, 5)</code>. Maße: <code>distance</code> (auch mit <code>"x"</code> oder <code>"y"</code>), <code>length</code>, <code>radius</code>, <code>diameter</code>, <code>angle</code>.<br>
+Auf eine Fläche setzen: <code>extrude(kontur, 5).from(g.face("&gt;Z"))</code>. Bis zu einer Fläche: <code>extrude(kontur, to=g.face("&gt;Z"))</code>.<br>
+Tasten im Reiter Skizze: L Linie · R Rechteck · K Kreis · B Bogen · D Maß · H waagerecht · V senkrecht · T tangential · F fest · Entf löschen · Esc beenden.</p>
 <h3>Hohlkörper und Übergänge</h3>
 <pre>part "Dose" = box(80, 50, 30).fillet(4, "|Z").shell(2, open="&gt;Z")   # 2 mm Wand, oben offen
 part "Trichter" = loft((rect(40, 30, r=5), 0), (circle(20), 30))       # (Querschnitt, Höhe), …
@@ -2408,6 +2518,7 @@ document.addEventListener('keydown', e => {
   if (mod && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z')) && (!inText || e.target === ta)) { e.preventDefault(); redo(); return; }
   if (e.key === 'F1') { e.preventDefault(); showHelp(); return; }
   if (inText || mod || e.altKey) return;
+  if (S.tab === 'sketch') { if (sketcher.key(e)) e.preventDefault(); return; }
   if (e.key === 'Escape') { if (S.tool !== 'select') setTool('select'); else select(null); closeRadial(); return; }
   if ((e.key === 'Delete' || e.key === 'Backspace') && S.sel) { e.preventDefault(); deleteSel(); return; }
   const k = e.key.toLowerCase();
@@ -2456,7 +2567,7 @@ async function start(run, hlr) {
   loadSource(src);
   if (EMBEDDED) window.parent.postMessage({ type: 'pw3d:ready' }, location.origin);
   if (!ls.get('pw3d.seenHint', null) && !VIEWER) { ls.set('pw3d.seenHint', '1'); setTimeout(() => toast('Tipp: Element anklicken und an den Pfeilen ziehen – das Skript ändert sich mit.'), 800); }
-  if (params.has('debug')) window.__pw3d = { S, cam, select, pick, proj, geo, renderDrawing, setTab, edgeAt };
+  if (params.has('debug')) window.__pw3d = { S, cam, select, pick, proj, geo, sketcher, renderDrawing, setTab, edgeAt };
 }
 window.__pw3dStart = start;
 window.__pw3dFail = msg => { $('#hint').textContent = msg; toast(msg); };

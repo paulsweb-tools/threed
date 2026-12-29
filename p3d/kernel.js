@@ -566,6 +566,7 @@ class Profile {
 function reverseSegs(segs) { return segs.slice().reverse().map(s => s.t === 'line' ? { t: 'line', a: s.b, b: s.a } : s.t === 'arc' ? { t: 'arc', a: s.b, m: s.m, b: s.a } : s); }
 const polySegs = pts => pts.map((p, i) => ({ t: 'line', a: p, b: pts[(i + 1) % pts.length] }));
 K.Profile = Profile;
+K.arcPoints2 = arcPoints2;
 function inPoly(p, poly) { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; }
 // do the outlines (closed polygons) cross each other or themselves? Touching neighbours do not count
 function polysCross(polys) {
@@ -1250,8 +1251,13 @@ function createKernel() {
       if (!res.sketches.some(x => x.s === node.s)) res.sketches.push(info);
       let sol = null;
       if (!ctx.bad) {
+        // while dragging, the dragged points are held, if the conditions allow it
+        if (opts.hold && opts.sketchOnly === node.s) {
+          sol = SKETCH.solve(Object.assign({}, model, { points: model.points.map((p, i) => opts.hold.includes(i) ? Object.assign({}, p, { fixed: true }) : p) }));
+          if (!sol.ok) sol = null;
+        }
         const key = JSON.stringify(model);
-        sol = solved.get(key);
+        sol = sol || solved.get(key);
         if (!sol) { sol = SKETCH.solve(model); solved.set(key, sol); if (solved.size > 100) solved.delete(solved.keys().next().value); }
       }
       info.points = sol && sol.ok ? sol.points : model.points.map(p => [p.x, p.y]);
@@ -2872,7 +2878,7 @@ K.DOCS = {
   cone: { cat: 'Körper', d: 'Kegelstumpf, Achse Z.', sig: ['d1', 'd2', 'h', 'center', 'fn'], p: { d1: 'Durchmesser unten', d2: 'Durchmesser oben (0 = Spitze)', h: 'Höhe' }, ex: 'cone(d1=20, d2=10, h=15)' },
   sphere: { cat: 'Körper', d: 'Kugel um den Ursprung.', sig: ['d', 'fn', 'r'], p: { d: 'Durchmesser (mm)', r: 'Radius statt Durchmesser' }, ex: 'sphere(d=30)' },
   tube: { cat: 'Körper', d: 'Rohrstück, Achse Z.', sig: ['d', 'di', 'h', 'fn'], p: { d: 'Außendurchmesser', di: 'Innendurchmesser', h: 'Länge' }, ex: 'tube(d=40, di=30, h=50)' },
-  extrude: { cat: 'Körper', d: 'Querschnitt in der XY-Ebene um h in +Z verschieben (Prisma).', sig: ['points', 'h', 'taper'], p: { points: 'Querschnitt: rect(), circle(), polygon(…) oder Punkte', h: 'Höhe (mm)', taper: 'Schräge der Seiten in Grad: positiv = nach oben schmaler' }, ex: 'extrude(rect(40, 20, r=3) - circle(8), 10)' },
+  extrude: { cat: 'Körper', d: 'Querschnitt in der XY-Ebene um h in +Z verschieben (Prisma).', sig: ['points', 'h', 'taper', 'to'], p: { to: 'statt h: bis zu dieser Fläche, z. B. g.face(\">Z\")', points: 'Querschnitt: rect(), circle(), polygon(…) oder Punkte', h: 'Höhe (mm)', taper: 'Schräge der Seiten in Grad: positiv = nach oben schmaler' }, ex: 'extrude(rect(40, 20, r=3) - circle(8), 10)' },
   loft: { cat: 'Körper', d: 'Übergangskörper durch zwei oder mehr Querschnitte in verschiedenen Höhen. Jeder Querschnitt ist ein Paar (Querschnitt, Höhe).', sig: ['...'], p: { '...': '(Querschnitt, Höhe)', ruled: 'true: gerade Verbindung statt weichem Verlauf (ab drei Querschnitten)' }, ex: 'loft((rect(40, 30, r=5), 0), (circle(20), 30))' },
   distance: { cat: 'Messen', d: 'Kleinster Abstand zwischen zwei Körpern, Teilen oder Punkten in mm. 0 = Berührung oder Überschneidung.', sig: ['a', 'b'], p: { a: 'Körper, "Teilname" oder Punkt (x, y, z)', b: 'Körper, "Teilname" oder Punkt (x, y, z)' }, ex: 'distance("Deckel", "Gehäuse")' },
   overlap: { cat: 'Messen', d: 'Gemeinsames Volumen zweier Körper oder Teile in mm³. 0 = keine Überschneidung.', sig: ['a', 'b'], p: { a: 'Körper oder "Teilname"', b: 'Körper oder "Teilname"' }, ex: 'overlap("Schraube", "Gehäuse")' },
@@ -2906,6 +2912,27 @@ K.DOCS = {
   sin: { cat: 'Zahlen', d: 'Sinus (Grad).', sig: ['x'], p: {}, ex: 'sin(30)' }, cos: { cat: 'Zahlen', d: 'Kosinus (Grad).', sig: ['x'], p: {}, ex: 'cos(30)' }, tan: { cat: 'Zahlen', d: 'Tangens (Grad).', sig: ['x'], p: {}, ex: 'tan(45)' },
   sqrt: { cat: 'Zahlen', d: 'Quadratwurzel.', sig: ['x'], p: {}, ex: 'sqrt(2)' }, abs: { cat: 'Zahlen', d: 'Betrag.', sig: ['x'], p: {}, ex: 'abs(-3)' },
 };
+// functions inside sketch { … }
+K.SKETCH_DOCS = {
+  line: { d: 'Linie durch Punkte der Skizze; mehrere Punkte ergeben einen Linienzug.', sig: ['a', 'b', '…', 'aux'], p: { aux: 'true: Hilfslinie, gehört nicht zur Kontur' }, ex: 'unten = line(A, B)' },
+  arc: { d: 'Kreisbogen um die Mitte, gegen den Uhrzeigersinn vom Anfang zum Ende.', sig: ['mitte', 'anfang', 'ende', 'aux'], p: { aux: 'true: Hilfslinie' }, ex: 'kopf = arc(N, B, C)' },
+  circle: { d: 'Kreis. Der Durchmesser ist ein Startwert, diameter(…) == … legt ihn fest.', sig: ['mitte', 'd', 'aux'], p: { d: 'Durchmesser (Startwert)', aux: 'true: Hilfslinie' }, ex: 'loch = circle(M, 16)' },
+  fix: { d: 'Hält Punkte oder Linien an ihrer Stelle fest.', sig: ['a', '…'], p: {}, ex: 'fix(M)' },
+  horizontal: { d: 'Linien sind waagerecht, oder Punkte liegen auf gleicher Höhe.', sig: ['a', 'b', '…'], p: {}, ex: 'horizontal(M, N)' },
+  vertical: { d: 'Linien sind senkrecht, oder Punkte liegen übereinander.', sig: ['a', 'b', '…'], p: {}, ex: 'vertical(links)' },
+  parallel: { d: 'Linien sind parallel.', sig: ['l1', 'l2', '…'], p: {}, ex: 'parallel(unten, oben)' },
+  perpendicular: { d: 'Zwei Linien stehen rechtwinklig zueinander.', sig: ['l1', 'l2'], p: {}, ex: 'perpendicular(unten, links)' },
+  tangent: { d: 'Benachbarte Elemente gehen tangential ineinander über oder berühren sich.', sig: ['a', 'b', '…'], p: {}, ex: 'tangent(unten, kopf, oben)' },
+  equal: { d: 'Linien sind gleich lang, Kreise und Bögen haben den gleichen Radius.', sig: ['a', 'b', '…'], p: {}, ex: 'equal(links, rechts)' },
+  symmetric: { d: 'Zwei Punkte liegen symmetrisch zu einer Linie oder zu einem Mittelpunkt.', sig: ['a', 'b', 'achse'], p: {}, ex: 'symmetric(A, B, achse)' },
+  on: { d: 'Ein Punkt liegt auf einer Linie (auch auf ihrer Verlängerung), einem Kreis, einem Bogen oder einem anderen Punkt.', sig: ['p', 'auf'], p: {}, ex: 'on(P, unten)' },
+  round: { d: 'Rundet Ecken zwischen zwei Linien.', sig: ['a', '…', 'r'], p: { r: 'Radius (mm), letztes Argument' }, ex: 'round(A, B, 5)' },
+  distance: { d: 'Maß: Abstand zweier Punkte, eines Punktes von einer Linie oder paralleler Linien.', sig: ['a', 'b', 'richtung'], p: { richtung: '"x" waagerecht oder "y" senkrecht, sonst direkt' }, ex: 'distance(M, N) == L' },
+  length: { d: 'Maß: Länge einer Linie.', sig: ['linie'], p: {}, ex: 'length(unten) == 40' },
+  radius: { d: 'Maß: Radius eines Bogens oder Kreises.', sig: ['bogen'], p: {}, ex: 'radius(kopf) == 10' },
+  diameter: { d: 'Maß: Durchmesser eines Kreises oder Bogens.', sig: ['kreis'], p: {}, ex: 'diameter(loch) == 16' },
+  angle: { d: 'Maß: Winkel zwischen zwei Linien in Grad, oder einer Linie zur X-Achse.', sig: ['l1', 'l2'], p: {}, ex: 'angle(unten, links) == 90' },
+};
 K.METHOD_DOCS = {
   at: { d: 'Verschieben um (x, y, z) – bei Querschnitten (x, y). Mit mehreren Punkten entsteht an jedem Punkt eine Kopie: .at((8, 8), (72, 8)) oder .at(liste).', sig: ['x', 'y', 'z'], p: { x: 'in X (mm) oder erster Punkt (x, y, z)', y: 'in Y (mm) oder zweiter Punkt', z: 'in Z (mm) oder dritter Punkt' }, ex: '.at(10, 20, 0)' },
   face: { d: 'Ebene Fläche des Körpers als Koordinatensystem für .from(…): Ursprung in der Mitte der Fläche, z zeigt aus dem Material heraus. Von außen gesehen zeigt x nach rechts und y nach oben, bei waagerechten Flächen ist x die X-Richtung.', sig: ['sel', 'at'], p: { sel: '">Z" = äußerste Fläche in Richtung +Z, "<Z" = in Richtung −Z (X, Y genauso)', at: 'Punkt im Inneren der Fläche (x, y, z), statt der Auswahl' }, ex: 'hole(M6).at(10, 0).from(platte.face(">Z"))' },
@@ -2925,6 +2952,7 @@ K.KEYWORD_DOCS = {
   let: 'let NAME = AUSDRUCK – Zwischenergebnis benennen; geht auch mitten im Ausdruck: „- let b1 = cbore(M8).at(12, 12, t)“ (dort bindet der Wert enger als + und -, sonst Klammern setzen)',
   part: 'part "Name" = KÖRPER – ein Teil des Modells (eigene Zeichnung, eigene Masse)',
   meta: 'meta titel = "…" – Angaben für das Schriftfeld (titel, sachnummer, ersteller, genehmigt, firma, status, toleranz)',
+  sketch: 'let NAME = sketch { … } – Skizze: Punkte mit Startwerten, Linien, Abhängigkeiten und Maße, je eine Angabe pro Zeile; ergibt einen Querschnitt',
   section: 'section "A" = plane(y=25) – Schnitt: in der Zeichnung mit Schraffur, im 3D-Fenster einschaltbar',
   detail: 'detail "X" = area((x, y, z), d=12, scale=5) – vergrößerte Einzelheit in der Zeichnung',
   check: 'check "Name" = BEDINGUNG – warnt, wenn die Bedingung nicht (mehr) stimmt, z. B. distance(a, b) >= 2',
@@ -2943,6 +2971,7 @@ K.packValue = function pack(v) {
   if (v instanceof Tol) return { $: 'Tol', v: v.v, code: v.code, lo: v.lo, hi: v.hi };
   if (v instanceof Thread) return { $: 'Thread', name: v.name };
   if (v instanceof Profile) return { $: 'Profile', exact: v.exact, open: v.open };
+  if (v instanceof SkEdge) { const { kind, a, b, c, r, s, part, name } = v; return { $: 'SkEdge', kind, a, b, c, r, s, part, name }; }
   for (const [name, C] of PLAIN) if (v instanceof C) return Object.assign({ $: name }, v);
   const o = {}; for (const k in v) o[k] = pack(v[k]);
   return o;
@@ -2956,12 +2985,13 @@ K.unpackValue = function unpack(v) {
     case 'Tol': return new Tol(v.v, v.code, v);
     case 'Thread': return new Thread(v.name, METRIC[v.name]);
     case 'Profile': return new Profile(v.exact, v.open);
+    case 'SkEdge': return new SkEdge(v.kind, v);
   }
   const o = {}; for (const k in v) if (k !== '$') o[k] = unpack(v[k]);
   const C = PLAIN.find(x => x[0] === v.$);
   return C ? Object.assign(Object.create(C[1].prototype), o) : o;
 };
-const PLAIN = [['Face', Face], ['Plane', Plane], ['Area', Area], ['Path3', Path3], ['SkPoint', SkPoint], ['SkEdge', SkEdge]];
+const PLAIN = [['Face', Face], ['Plane', Plane], ['Area', Area], ['Path3', Path3], ['SkPoint', SkPoint]];
 K.SkPoint = SkPoint; K.SkEdge = SkEdge;
 
 root.PW3D_K = K;

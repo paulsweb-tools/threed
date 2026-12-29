@@ -18,9 +18,10 @@ V.createService = function () {
   const cuts = new Map(); // key → shape of a section
   const part = key => { const p = kernel.partByKey(key); if (!p) throw new Error('Der Stand ist veraltet, bitte noch einmal'); return p; };
   const methods = {
-    // have: keys of the meshes the page already holds; sketchOnly: stop after the sketch at this position
-    run({ no, src, have, sketchOnly }) {
-      const res = kernel.run(src, sketchOnly != null ? { sketchOnly } : null);
+    // have: keys of the meshes the page already holds; sketchOnly: stop after the sketch at this position,
+    // hold: points of it that should stay
+    run({ no, src, have, sketchOnly, hold }) {
+      const res = kernel.run(src, sketchOnly != null ? { sketchOnly, hold } : null);
       runs.set(no, res); while (runs.size > 4) runs.delete(runs.keys().next().value);
       return V.pack(res, new Set(have));
     },

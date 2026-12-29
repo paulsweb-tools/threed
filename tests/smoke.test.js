@@ -6,9 +6,10 @@ const fs = require('fs'), path = require('path'), assert = require('assert');
 const { pathToFileURL } = require('url');
 const APP = path.join(__dirname, '..', 'p3d');
 const K = require('../p3d/kernel.js'), D = require('../p3d/drawing.js'), IO = require('../p3d/io.js');
+const SKETCH = require('../p3d/sketch.js'), SERVICE = require('../p3d/service.js');
 
 const html = fs.readFileSync(path.join(APP, 'index.html'), 'utf8');
-const occt = /const OCCT_FILE = '([^']+)'/.exec(html)[1];
+const occt = /const OCCT_FILE = '([^']+)'/.exec(html)[1], gcs = /GCS_FILE = '([^']+)'/.exec(html)[1];
 const exampleSource = /const EXAMPLES = (\{[\s\S]*?\n\});/.exec(html)[1];
 const EXAMPLES = new Function('return ' + exampleSource)();
 
@@ -18,16 +19,19 @@ async function test(name, fn) {
 }
 
 (async () => {
-  // the library is an ES module without package.json, so import a temporary .mjs copy
+  // the libraries are ES modules without package.json, so import temporary .mjs copies
   const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'p3d-'));
-  const mjs = path.join(tmp, 'occt.mjs');
-  fs.copyFileSync(path.join(APP, occt + '.js'), mjs);
-  const mod = await import(pathToFileURL(mjs).href);
-  const wasm = fs.readFileSync(path.join(APP, occt + '.wasm'));
-  K.setOCC(await mod.default({
-    print() {}, printErr() {},
-    instantiateWasm(imports, done) { WebAssembly.instantiate(wasm, imports).then(r => done(r.instance, r.module)); return {}; },
-  }));
+  const load = async (file, name) => {
+    const mjs = path.join(tmp, name + '.mjs');
+    fs.copyFileSync(path.join(APP, file + '.js'), mjs);
+    const mod = await import(pathToFileURL(mjs).href), wasm = fs.readFileSync(path.join(APP, file + '.wasm'));
+    return mod.default({
+      print() {}, printErr() {},
+      instantiateWasm(imports, done) { WebAssembly.instantiate(wasm, imports).then(r => done(r.instance, r.module)); return {}; },
+    });
+  };
+  K.setOCC(await load(occt, 'occt'));
+  SKETCH.setSolver(await load(gcs, 'planegcs'));
   fs.rmSync(tmp, { recursive: true });
 
   const kernel = K.createKernel();
@@ -58,7 +62,7 @@ async function test(name, fn) {
     const expected = {
       lagerbock: [115044.147749], verbindung: [17363.827488, 13891.06199, 233.030777, 2445.115132, 653.431113], welle: [30282.614034],
       halter: [25719.643374], rohr: [43667.046161, 107137.687141, 107137.687141], feder: [1189.740273], neu: [24000],
-      gehaeuse: [22811.986452, 18243.088465],
+      gehaeuse: [22811.986452, 18243.088465], hebel: [21472.763631],
     };
     for (const [name, volumes] of Object.entries(expected)) {
       const r = run(EXAMPLES[name]);
@@ -226,6 +230,79 @@ async function test(name, fn) {
   });
   await test('errors are reported, not thrown', () => {
     assert.ok(kernel.run('part "a" = bx(1, 2, 3)').errors.length > 0);
+  });
+
+  // ── sketches
+  const lever = (L, more = '') => `param L = ${L} in 40..150
+let k = sketch {
+  M = (0, 0)
+  N = (58, 3)
+  A = (2, -19)
+  B = (57, -9)
+  C = (60, 12)
+  D = (-1, 21)
+  unten = line(A, B)
+  kopf = arc(N, B, C)
+  oben = line(C, D)
+  auge = arc(M, D, A)
+  loch = circle(M, 16)
+  fix(M)
+  horizontal(M, N)
+  tangent(auge, unten, kopf, oben, auge)
+  distance(M, N) == L
+  radius(auge) == 20
+  radius(kopf) == 10
+  ${more}
+}
+part "Hebel" = extrude(k, 8)`;
+  // two circles with tangents: area of the hull minus the hole
+  const hull = (L, R, r) => { const a = Math.asin((R - r) / L), t = Math.sqrt(L * L - (R - r) ** 2); return (R + r) * t + R * R * (Math.PI / 2 + a) + r * r * (Math.PI / 2 - a); };
+  const quad = (rules, out = 'extrude(s, 10)') => `let s = sketch {\n A = (0, 0); B = (40, 1); C = (39, 20); D = (1, 22)\n u = line(A, B)\n line(B, C)\n line(C, D)\n line(D, A)\n ${rules}\n}\n${out}`;
+  const full = 'fix(A)\n horizontal(u)\n vertical(B, C)\n horizontal(C, D)\n vertical(D, A)\n length(u) == 40\n distance(B, C) == 20';
+  const errors = src => kernel.run(src).errors.map(e => e.msg).join(' / ');
+  await test('sketch: tangent contour follows its dimensions', () => {
+    for (const L of [45, 60, 150]) near(volume(lever(L, 'diameter(loch) == 16')), 8 * (hull(L, 20, 10) - 64 * Math.PI), 1e-8);
+    const s = run(lever(60)).sketches[0];
+    assert.strictEqual(s.dof, 1); // the hole is free
+    assert.strictEqual(run(lever(60, 'diameter(loch) == 16')).sketches[0].dof, 0);
+  });
+  await test('sketch: rounding, revolve, angles and symmetry', () => {
+    near(volume(quad(full)), 8000);
+    near(volume(quad(full + '\n round(A, B, 5)')), 8000 - 2 * 25 * (1 - Math.PI / 4) * 10);
+    near(volume(quad(full, 'revolve(s.at(10, 0))')), 2 * Math.PI * 30 * 800);
+    near(volume('let s = sketch {\n A = (0, 0); B = (30, 2); C = (5, 20)\n a = line(A, B); b = line(B, C); c = line(C, A)\n fix(A); horizontal(a); length(a) == 30; angle(a, c) == 60; angle(a, b) == 60\n}\nextrude(s, 1)'), 900 * Math.sqrt(3) / 4);
+    const p = run('let s = sketch {\n A = (-10, 0); B = (11, 1); O = (0, 0); T = (0, 10)\n x = line(O, T, aux=true)\n fix(x); symmetric(A, B, x); distance(A, B, "x") == 24\n}').sketches[0].points;
+    near(p[0][0], -12); near(p[1][0], 12); near(p[0][1], p[1][1]);
+  });
+  await test('sketch: contradictions name the lines', () => {
+    const e = errors(lever(60, 'distance(M, N, "x") == 70'));
+    assert.match(e, /widersprechen sich/); assert.match(e, /Zeile 17/); assert.match(e, /Zeile 20/);
+    assert.ok(errors(lever(5)).length > 0);
+    assert.ok(errors(quad(full + '\n round(A, 25)')).length > 0);
+  });
+  await test('sketch: open and crossing contours are reported where they are used', () => {
+    assert.match(errors('let s = sketch {\n A = (0, 0); B = (10, 0); C = (5, 5)\n line(A, B, C)\n}\nextrude(s, 3)'), /offen/);
+    assert.ok(errors('let s = sketch {\n A = (0, 0); B = (10, 10); C = (10, 0); D = (0, 10)\n line(A, B, C, D, A)\n}\nextrude(s, 1)').length > 0);
+  });
+  await test('sketch: names of its functions stay free elsewhere', () => near(volume('let sketch = 4\nlet line = 2\nlet radius = 3\nbox(sketch, line, radius)'), 24));
+  await test('extrude up to a face', () => {
+    near(volume(quad(full, 'part "a" = let k = box(60, 60, 30)\n  + extrude(s, to=k.face(">Z"))')), 108000 + 0, 1);
+    const r = run(quad(full, 'let k = box(60, 60, 30)\npart "a" = extrude(s, to=k.face(">Z"))'));
+    near(r.parts[0].props.volume, 24000);
+  });
+  await test('sketch only evaluation holds the dragged point', () => {
+    const src = quad('fix(A)\n horizontal(u)').replace('C = (39, 20)', 'C = (50, 33)'), at = src.indexOf('sketch {');
+    const r = kernel.run(src, { sketchOnly: at, hold: [2] });
+    assert.deepStrictEqual(r.sketches[0].points[2], [50, 33]); assert.strictEqual(r.parts.length, 0);
+  });
+  await test('service: same results as the kernel, unchanged meshes are sent once', async () => {
+    const geo = SERVICE.createClient(SERVICE.localCall(SERVICE.createService()));
+    for (const src of [EXAMPLES.hebel, EXAMPLES.verbindung]) {
+      const a = run(src), b = await geo.run(src);
+      a.parts.forEach((p, i) => { assert.strictEqual(b.parts[i].name, p.name); near(b.parts[i].props.volume, p.props.volume); assert.strictEqual(b.parts[i].mesh.tri.length, p.mesh.tri.length); });
+      const again = await geo.run(src);
+      assert.deepStrictEqual(again.parts.map(p => p.mesh.tri.length), b.parts.map(p => p.mesh.tri.length));
+    }
   });
 
   const model = run(EXAMPLES.lagerbock);

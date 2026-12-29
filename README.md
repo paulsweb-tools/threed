@@ -24,6 +24,8 @@ part "Screw" = screw(M8, 25).at(0, 0, -M8.cb.t).from(b1)
   materials with density (mass, centre of gravity)
 - References to faces: `hole(M6).at(10, 0).from(plate.face(">Z"))` keeps its place when the plate changes; clicking a
   face with a tool writes such a reference. Patterns from point lists or `for`
+- Sketches with constraints and dimensions (`sketch { … }`, solved with [planegcs](https://github.com/Salusoft89/planegcs)):
+  draw, drag and dimension with the mouse, or write them in the script; contradictions name the lines involved
 - Hollow bodies with uniform walls (`.shell`), lofts, tapered extrusions; `distance`, `overlap` and `volume` for
   design rules (`check "gap" = distance("Lid", "Board") >= 2`)
 - Checks after each evaluation: the operation that produced invalid geometry is named, as are cuts that remove nothing
@@ -33,6 +35,7 @@ part "Screw" = screw(M8, 25).at(0, 0, -M8.cb.t).from(b1)
 - Export: STEP AP214, 3MF and GLB (both with the script embedded), STL; drawings as PDF (true scale), SVG,
   DXF R2000 and DXF R12
 - Editor help: signature help, completion, tooltips, numbered path points in 3D, "did you mean …?"
+- Geometry is computed in a background worker, so the page stays responsive
 - Local first: documents stay in the browser (`localStorage`) or in files. Share links carry the compressed
   script in the URL hash; there is no server
 - Read-only viewer with `?view`
@@ -44,8 +47,11 @@ p3d/index.html     user interface (editor, WebGL2 viewer, inspector, drawing tab
 p3d/kernel.js      language, evaluator, modelling, standards data, source edits (no DOM)
 p3d/drawing.js     drawing derivation and SVG/PDF/DXF writers (no DOM)
 p3d/io.js          3MF, STL, GLB, ZIP, share links (no DOM)
-p3d/occ-worker.js  background worker for hidden-line removal
-p3d/lib/           OpenCascade as WebAssembly, self-hosted (LGPL-2.1, see NOTICE.md)
+p3d/sketch.js      sketch solver on top of planegcs (no DOM)
+p3d/sketch-editor.js   sketch tab: drawing, dragging and dimensioning
+p3d/service.js     geometry service: messages between page and kernel (no DOM)
+p3d/geometry-worker.js background worker that runs kernel, service and hidden-line removal
+p3d/lib/           OpenCascade and planegcs as WebAssembly, self-hosted (LGPL-2.1, see NOTICE.md)
 tests/             Node tests
 FORMAT.md          specification of the P3S format
 ```
@@ -58,14 +64,14 @@ because paulsweb.tools serves it under `/p3d/`.
 Needs Node 22 or newer for the tests, no packages.
 
 ```sh
-node tests/smoke.test.js           # examples, drawings, exports, language
+node tests/smoke.test.js           # examples, sketches, drawings, exports, language
 python3 -m http.server 8000        # in the repo root, then open http://localhost:8000/p3d/
 ```
 
 ## Hosting on Vercel
 
 Import the repository with the framework preset "Other", without build command or output directory.
-`vercel.json` redirects `/` to `/p3d/` and caches the OpenCascade files for a year; their names contain a content
+`vercel.json` redirects `/` to `/p3d/` and caches the WebAssembly libraries for a year; their names contain a content
 hash, so a new build needs a new name. The first visit downloads about 7 MB (compressed).
 
 To serve the app under another site, add this to the `vercel.json` of that site:

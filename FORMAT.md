@@ -1,4 +1,4 @@
-# P3S – Pauls 3D Script, format version 0.3 (draft)
+# P3S – Pauls 3D Script, format version 0.4 (draft)
 
 P3S is a small, declarative, text-based language for parametric solid models in millimetres.
 The text **is** the document: every interactive edit in the 3D editor is stored as a text change of the script.
@@ -10,7 +10,7 @@ Reference implementation: [`p3d/kernel.js`](p3d/kernel.js). License: MPL-2.0, li
 
 | Use | File | Content |
 | --- | --- | --- |
-| Native | `*.p3s` | UTF-8 text, first line `# p3s 0.3` (recommended) |
+| Native | `*.p3s` | UTF-8 text, first line `# p3s 0.4` (recommended) |
 | Package / exchange | `*.3mf` (ISO/IEC 25422) | standard 3MF mesh in mm **plus** the source as OPC part `/Metadata/source.p3s`, relationship type `https://paulsweb.tools/p3d/ns/p3s-source` |
 | Viewer / web | `*.glb` (glTF 2.0, ISO/IEC 12113) | meshes, Y-up in metres through the root node, source in `extras.pw3d.source` |
 | Exact exchange | `*.step` (AP214, ISO 10303-21) | exact surfaces, no source |
@@ -29,6 +29,8 @@ Right-handed, Z up, millimetres. Angles in degrees. Number literals accept the s
 Comments: `# …`, `// …`, `/* … */`. Strings: `"…"` or `'…'` with `\"`, `\\`, `\n`.
 Identifiers: letters (including Latin letters such as ä, ß), digits, `_`.
 Keywords: `param let part meta fn for in true false`.
+
+`sketch` is only special directly before `{`; elsewhere it is an ordinary name.
 
 Statements end at a line break. A line break does **not** end a statement inside brackets, after a binary operator
 or comma, or before a line that starts with one of `. + - * / & | ? :`. A line starting with `part`, `param`, `let`,
@@ -66,7 +68,7 @@ unary `- !`, implicit product, `^`, postfix (call, `.member`, `[index]`).
 ## 6. Built-ins
 
 **Solids:** `box(x, y, z, center, chamfer)`, `cylinder(d, h, center, r)`, `cone(d1, d2, h)`, `sphere(d)`,
-`tube(d, di, h)`, `extrude(profile, h, taper)`, `loft((profile, height), …, ruled)`, `revolve((r, z), …)`, `sweep(profile, path, round)`;
+`tube(d, di, h)`, `extrude(profile, h, taper, to)`, `loft((profile, height), …, ruled)`, `revolve((r, z), …)`, `sweep(profile, path, round)`;
 `round` is `true`, `"start"` or `"ende"` and adds hemispherical ends to circular profiles.
 `taper` tilts the side faces by an angle in degrees (positive: material gets smaller towards +Z; the outline at z = 0
 stays). `loft` connects two or more profiles at increasing heights; all need the same number of holes. With three or
@@ -148,6 +150,44 @@ point, otherwise the front view. Section and detail names share one namespace. T
 
 **Math:** `sin cos tan asin acos atan atan2` (degrees), `sqrt abs floor ceil round min max len range pi`.
 
+### Sketches
+
+`sketch { … }` is an expression. Its value is a profile, for `extrude`, `revolve` and wherever else a profile is accepted.
+
+```
+let outline = sketch {
+  A = (0, 0)                 # points with starting values
+  B = (58, 2)
+  C = (57, 31)
+  D = (1, 30)
+  bottom = line(A, B)
+  line(B, C, D, A)
+  hole = circle((20, 15), 8)
+  fix(A)                     # constraints
+  horizontal(bottom)
+  length(bottom) == L        # dimensions
+}
+```
+
+The block holds one entry per line; `;` also separates entries. Names defined inside are only valid inside; names from
+outside (parameters, values) can be used in every number.
+
+- **Points:** `NAME = (x, y)`. The coordinates are *starting values*: the solver moves them as little as it has to.
+- **Edges:** `line(A, B, …)` (several points give a chain), `arc(M, A, B)` (centre, start, end; counter-clockwise),
+  `circle(M, d)` (the diameter is a starting value). `aux=true` marks a construction edge that is not part of the outline.
+- **Constraints:** `fix(…)`, `horizontal(…)`, `vertical(…)` (lines, or points to align), `parallel(…)`,
+  `perpendicular(l1, l2)`, `tangent(a, b, …)` (each edge with the next), `equal(…)` (length or radius),
+  `symmetric(A, B, axis or point)`, `on(P, edge or point)`. A line may also be given as a pair of points `(A, B)`.
+- **Dimensions:** `distance(a, b)` (points, point and line, parallel lines), `distance(A, B, "x")`, `distance(A, B, "y")`,
+  `length(l)`, `radius(e)`, `diameter(e)`, `angle(l1, l2)` in degrees (`angle(l)`: to the x axis), always written as `… == VALUE`.
+- **Corners:** `round(A, B, …, r)` rounds the corners between two lines after solving.
+
+Closed outlines form the profile; outlines inside another one become holes. If an outline is open or crosses itself, the
+sketch is still valid, but using it as a profile is an error. Missing dimensions are allowed; the number of
+open degrees of freedom is reported. Contradicting conditions are an error that names the lines involved.
+
+`extrude(profile, to=FACE)` extrudes from z = 0 up to the plane of a flat face, which may be sloped.
+
 ## 7. Editing contract
 
 Tools that change a model interactively must express the change as a minimal text edit:
@@ -162,11 +202,13 @@ Tools that change a model interactively must express the change as a minimal tex
 5. New elements are appended to the part as continuation lines (`\n  - hole(M6).at(…)`).
    To place one relative to a face, the body is named in place (`let basis = box(…)`) and the element gets
    `.at(x, y).from(basis.face(">Z"))`.
+6. Dragging in a sketch only changes literal starting values. New points, edges and conditions are inserted after the last
+   entry of their kind; deleting an entry also deletes the conditions that refer to it.
 
 ## 8. Metadata keys (title block, ISO 7200)
 
 `titel`, `untertitel`, `sachnummer`, `ersteller`, `genehmigt`, `firma`, `dokumentart`, `status`, `datum`,
-`aenderung`, `sprache`, `blatt`, `werkstoff`, `toleranz` (e.g. `ISO 2768-m`). The keys are German in version 0.3.
+`aenderung`, `sprache`, `blatt`, `werkstoff`, `toleranz` (e.g. `ISO 2768-m`). The keys are German in version 0.4.
 
 ## 9. Determinism and safety
 
@@ -177,6 +219,7 @@ Evaluation is deterministic, has no I/O and no host-language `eval`. Implementat
 
 The first-line comment `# p3s MAJOR.MINOR` declares the language version. Minor versions only add features.
 
+- **0.4:** `sketch { … }`, `extrude(…, to=FACE)`; `revolve` accepts a profile, also with holes
 - **0.3:** `.shell`, `loft`, `taper`, `distance`, `overlap`, `volume`, `section`, `detail`, `check`
 - **0.2:** `.face`, `.at` with several points, lists of solids as operands of `+ - &`
 - **0.1:** first version
