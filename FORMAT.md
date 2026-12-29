@@ -1,4 +1,4 @@
-# P3S – Pauls 3D Script, format version 0.4 (draft)
+# P3S – Pauls 3D Script, format version 0.5 (draft)
 
 P3S is a small, declarative, text-based language for parametric solid models in millimetres.
 The text **is** the document: every interactive edit in the 3D editor is stored as a text change of the script.
@@ -10,7 +10,7 @@ Reference implementation: [`p3d/kernel.js`](p3d/kernel.js). License: MPL-2.0, li
 
 | Use | File | Content |
 | --- | --- | --- |
-| Native | `*.p3s` | UTF-8 text, first line `# p3s 0.4` (recommended) |
+| Native | `*.p3s` | UTF-8 text, first line `# p3s 0.5` (recommended) |
 | Package / exchange | `*.3mf` (ISO/IEC 25422) | standard 3MF mesh in mm **plus** the source as OPC part `/Metadata/source.p3s`, relationship type `https://paulsweb.tools/p3d/ns/p3s-source` |
 | Viewer / web | `*.glb` (glTF 2.0, ISO/IEC 12113) | meshes, Y-up in metres through the root node, source in `extras.pw3d.source` |
 | Exact exchange | `*.step` (AP214, ISO 10303-21) | exact surfaces, no source |
@@ -30,7 +30,8 @@ Comments: `# …`, `// …`, `/* … */`. Strings: `"…"` or `'…'` with `\"`,
 Identifiers: letters (including Latin letters such as ä, ß), digits, `_`.
 Keywords: `param let part meta fn for in true false`.
 
-`sketch` is only special directly before `{`; elsewhere it is an ordinary name.
+`sketch` is only special directly before `{`, and `use`, `document`, `section`, `detail` and `check` only before a string;
+elsewhere they are ordinary names.
 
 Statements end at a line break. A line break does **not** end a statement inside brackets, after a binary operator
 or comma, or before a line that starts with one of `. + - * / & | ? :`. A line starting with `part`, `param`, `let`,
@@ -41,8 +42,11 @@ or comma, or before a line that starts with one of `. + - * / & | ? :`. A line s
 ```
 param NAME = EXPR [in A..B]   # label     parameter, optional range (UI slider), trailing comment = label
 let NAME = EXPR                           value binding (NAME = EXPR is a shorthand)
-meta KEY = EXPR                           document metadata (title block, see section 8)
+meta KEY = EXPR                           document metadata (title block, see section 9)
 fn NAME(a, b = default) = EXPR            user function
+fn NAME(a, b = default) { … }             function with several lines, see section 7
+use "Title" as NAME                       another document as a module, see section 7
+document "Title" { … }                    source of a used document inside this one, see section 7
 part "Name" = EXPR                        output body (a solid or list of solids)
 section "Name" = PLANE                    section view, see section 6
 detail "Name" = AREA                      enlarged detail view, see section 6
@@ -107,6 +111,8 @@ A profile always stays perpendicular to its path.
 | `.shell(t, open)` | hollow out: walls of thickness `t` inside the shape; `open` is a face selector or a list of them; without `open` a closed cavity |
 | `.fillet(r, selector…, at)` | round edges |
 | `.chamfer(d, selector…, at)` | chamfer edges by 45° |
+| `.join(own, target, turn, slide, flip)` | place a part on another one, see section 7 |
+| `.bom(nr, note)` | part number and note for the parts list |
 | `.material(m)`, `.color(c)`, `.name(n)` | attributes |
 
 On a list of solids, transformations and attributes apply to each solid; `.shell`, `.fillet`, `.chamfer` and `.face` apply to
@@ -136,7 +142,8 @@ edge is an error.
 A `.shell` that cannot be built with uniform walls is an error.
 
 **Measuring:** `distance(a, b)` is the smallest distance in mm (0 when touching or overlapping), `overlap(a, b)` the
-common volume and `volume(a)` the volume in mm³. Arguments are solids or names of earlier parts, for `distance` also
+common volume and `volume(a)` the volume in mm³. `clash()` is the common volume of all parts before the line, or of the
+given parts; screws do not count against the threads they sit in. Arguments are solids or names of earlier parts, for `distance` also
 points.
 
 **Sections and details:** `plane(x=…)`, `plane(y=…)`, `plane(z=…)` or `plane(face, offset)` is a cutting plane. The
@@ -188,7 +195,50 @@ open degrees of freedom is reported. Contradicting conditions are an error that 
 
 `extrude(profile, to=FACE)` extrudes from z = 0 up to the plane of a flat face, which may be sloped.
 
-## 7. Editing contract
+## 7. Modules and assemblies
+
+```
+use "Bracket" as bracket           # another document
+
+param w = 30 in 0..120             # swivel angle
+
+fn arm(L, d=8) {
+  let eye = frame((0, 0, 0))       # named place
+  let tip = frame((L, 0, 6))
+  box(L + 20, 20, 6).at(-10, -10, 0)
+    - hole(d).at((0, 0, 6), (L, 0, 6))   # the last line is the result
+}
+
+let a = arm(80)
+part "Base" = bracket(L=60)
+part "Arm"  = a.join(a.eye, "Base".face(">Z"), turn=w)
+part "Pin"  = cylinder(8, 20).from("Arm".tip).bom(nr="PW-0410")
+check "collision" = clash() == 0
+```
+
+**Functions with several lines:** the block holds `let` statements and ends with an expression, the result. If the result
+is a solid, the names of the block can be read from it (`a.tip`), also through a part (`"Arm".tip`). Places and
+solids among them follow every later transformation of the body; numbers stay as they are.
+
+**Places:** `frame((x, y, z), rot=(rx, ry, rz))` is a coordinate system, like a face without a body. It can be used in
+`.from`, `.join`, `pivot` and `plane`, and has `.at`, `.rot` and `.from` itself.
+
+**Joins:** `a.join(own, target)` moves `a` so that its place `own` meets `target`. `own` is a place or face of `a`, the
+name of a place (`"eye"`) or a face selector (`"<Z"`). Two faces are put against each other, normals opposed; if one side
+is a frame, the two coordinate systems coincide. `turn` rotates about z of the target in degrees, `slide` moves along it
+in mm, `flip=true` reverses the part. Each join is evaluated in the order of the script; closed kinematic chains are not
+solved.
+
+**Documents:** `use "Title" as x` makes another document available. `x(L=60)` evaluates it with these parameters and
+gives its part, or a list of solids if it has several; `x(part="Name")` picks one. `x.name(…)` calls one of its functions, `x.name` reads a value. Names
+of the other document do not leak into this one. An unknown parameter and documents that use each other in a circle are errors.
+The host decides where a document is looked up (the reference: by title in the same browser); a `document "Title" { … }`
+block in the script takes precedence. A script that leaves its host must carry all used documents as such blocks.
+
+**Parts list:** parts of the same shape, material and `.bom` data are one item, wherever they are placed; standard
+parts are counted by their designation. A mirrored part is a different part.
+
+## 8. Editing contract
 
 Tools that change a model interactively must express the change as a minimal text edit:
 
@@ -205,20 +255,21 @@ Tools that change a model interactively must express the change as a minimal tex
 6. Dragging in a sketch only changes literal starting values. New points, edges and conditions are inserted after the last
    entry of their kind; deleting an entry also deletes the conditions that refer to it.
 
-## 8. Metadata keys (title block, ISO 7200)
+## 9. Metadata keys (title block, ISO 7200)
 
 `titel`, `untertitel`, `sachnummer`, `ersteller`, `genehmigt`, `firma`, `dokumentart`, `status`, `datum`,
-`aenderung`, `sprache`, `blatt`, `werkstoff`, `toleranz` (e.g. `ISO 2768-m`). The keys are German in version 0.4.
+`aenderung`, `sprache`, `blatt`, `werkstoff`, `toleranz` (e.g. `ISO 2768-m`). The keys are German in version 0.5.
 
-## 9. Determinism and safety
+## 10. Determinism and safety
 
 Evaluation is deterministic, has no I/O and no host-language `eval`. Implementations must bound evaluation
-(the reference stops after 300 000 steps), so that opening a shared file is safe.
+(the reference stops after 300 000 steps, used documents included), so that opening a shared file is safe.
 
-## 10. Versioning
+## 11. Versioning
 
 The first-line comment `# p3s MAJOR.MINOR` declares the language version. Minor versions only add features.
 
+- **0.5:** functions with several lines, `frame`, `.join`, `clash`, `.bom`, `use`, `document`
 - **0.4:** `sketch { … }`, `extrude(…, to=FACE)`; `revolve` accepts a profile, also with holes
 - **0.3:** `.shell`, `loft`, `taper`, `distance`, `overlap`, `volume`, `section`, `detail`, `check`
 - **0.2:** `.face`, `.at` with several points, lists of solids as operands of `+ - &`

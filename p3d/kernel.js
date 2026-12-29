@@ -214,7 +214,7 @@ function lex(src, errs) {
       while (nk < toks.length && toks[nk].t === 'nl') nk++;
       // (not after an operator or comma: `- let x = …` / `(let x = …` is an inline binding)
       const pv = out.length ? out[out.length - 1] : null;
-      if (open.length && nk < toks.length && ['part', 'param', 'let', 'meta', 'fn'].includes(toks[nk].t) && !(toks[nk].t === 'let' && pv && contAfter.has(pv.t))) open.length = open.lastIndexOf('{') + 1;
+      if (open.length && nk < toks.length && ['part', 'param', 'let', 'meta', 'fn'].includes(toks[nk].t) && !(toks[nk + 1] && toks[nk + 1].t === '=') && !(toks[nk].t === 'let' && pv && contAfter.has(pv.t))) open.length = open.lastIndexOf('{') + 1;
       if (open.length && open[open.length - 1] !== '{') continue;
       const prev = out.length ? out[out.length - 1] : null;
       if (!prev || prev.t === 'nl') continue;
@@ -439,7 +439,7 @@ function parse(src) {
     const list = [];
     while (!at(')')) {
       let name = null, s = peek().s;
-      if ((at('id') || at('fn')) && peek(1).t === '=') { name = next().v; next(); }
+      if ((at('id') || at('fn') || at('part')) && peek(1).t === '=') { name = next().v; next(); }
       const v = expr();
       list.push({ name, v, s, e: v.e });
       if (!at(')')) expect(',', '„,“ oder „)“');

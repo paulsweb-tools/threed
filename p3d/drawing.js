@@ -503,7 +503,7 @@ D.assembly = function (res) {
   return { name: 'Baugruppe', shape: P[0].shape.part ? { all: keys } : P.map(p => p.shape), solid: { key: 'all:' + keys.join() }, leaves: [], material: null, props: { bbox: { min, max }, mass } };
 };
 function partsList(S, W, bom) {
-  const x0 = W - 10 - 180, y0 = 10 + 36 + 2, cols = [['Pos.', 12], ['Menge', 14], ['Benennung', 62], ['Sachnummer / Norm', 46], ['Werkstoff', 22], ['Bemerkung', 24]];
+  const x0 = W - 10 - 180, y0 = 10 + 36 + 2, cols = [['Pos.', 12], ['Menge', 14], ['Benennung', 54], ['Sachnummer / Norm', 56], ['Werkstoff', 22], ['Bemerkung', 22]];
   const top = y0 + (bom.length + 1) * BOM_ROW;
   S.rect(x0, y0, 180, top - y0, LW.wide, 'RAHMEN');
   let x = x0;
@@ -588,7 +588,7 @@ D.make = function (res, partIdx, opts) {
   if (opts.iso) views.iso = projectView(part, D.VIEWS.iso, { hidden: false, hlr: opts.hlr });
   const ext = k => views[k] ? [views[k].bbox.umax - views[k].bbox.umin, views[k].bbox.vmax - views[k].bbox.vmin] : [0, 0];
   // turned part (Drehteil): a revolve body whose axis lies in the front view plane → front + end view only
-  const rev = part.leaves.find(l => l.kind === 'revolve' && l.sign > 0);
+  const rev = part.leaves.find(l => (l.orig || l.kind) === 'revolve' && l.sign > 0);
   let turned = null;
   if (rev) { const ax = norm(K.M4.applyDir(rev.M, [0, 0, 1])); if (Math.abs(ax[1]) < 1e-6) turned = { leaf: rev, ax }; }
   const VIEWS3 = turned ? ['front', 'left'] : ['front', 'top', 'left'];
